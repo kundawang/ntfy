@@ -2563,10 +2563,15 @@ or by calling `kill -HUP $(pidof ntfy)`. If successful, you'll see something lik
 
 ```
 $ ntfy serve
-2022/06/02 10:29:28 INFO Listening on :2586[http] :1025[smtp], log level is INFO
+2022/06/02 10:29:28 INFO Listening on :2586[http]:1025[smtp], log level is INFO
 2022/06/02 10:29:34 INFO Partially hot reloading configuration ...
 2022/06/02 10:29:34 INFO Log level is TRACE
 ```
+
+The reload also re-validates the config file. If it contains unknown config keys (or a YAML syntax error), the reload
+fails and is discarded entirely: the running server keeps using the last successfully loaded configuration. In
+[strict mode](#unknown-config-keys-and-strict-mode), unknown keys make the reload fail; outside strict mode they are
+logged as warnings and the reload proceeds.
 
 ## Config options
 Each config option can be set in the config file `/etc/ntfy/server.yml` (e.g. `listen-http: :80`) or as a
@@ -2577,6 +2582,37 @@ variable before running the `ntfy` command (e.g. `export NTFY_LISTEN_HTTP=:80`).
     All config options can also be defined in the `server.yml` file using underscores instead of dashes, e.g. 
     `cache_duration` and `cache-duration` are both supported. This is to support stricter YAML parsers that do 
     not support dashes.
+
+### Unknown config keys and strict mode
+ntfy validates every top-level key in the YAML config against the options supported by the subcommand you are running.
+A misspelled key such as `cache-duraton` (instead of `cache-duration`) used to be silently ignored, so the server would
+quietly start with the default value. Such keys are now reported with their file, line and column, and if the spelling
+is close to a valid option, a `did you mean` suggestion is printed:
+
+```
+WARN /etc/ntfy/server.yml:42:1: unknown config key "cache-duraton"; did you mean "cache-duration"?; ignoring it and using the default value
+```
+
+In the default mode this is only a warning: startup and [hot reload](#logging) behave exactly as before, and the option
+falls back to its default value. The message contains the key name and its position only -- config values, including
+passwords and tokens, are never echoed.
+
+To turn unknown keys into a hard error, enable strict mode in any of the three usual ways:
+
+``` bash
+ntfy serve --strict-config            # CLI flag
+NTFY_STRICT_CONFIG=true ntfy serve    # environment variable
+```
+``` yaml
+# or directly in server.yml
+strict-config: true
+```
+
+In strict mode, an unknown key aborts startup, or rejects a hot reload while keeping the last valid configuration in
+effect. Validation is scoped per subcommand, so an option that only exists for `ntfy serve` (e.g. `cache-duration`) is
+correctly flagged when the same file is read by `ntfy user`, `ntfy access`, `ntfy token`, `ntfy tier` or
+`ntfy cluster`. Registered aliases, short option names (e.g. `K` for `key-file`) and underscore variants
+(e.g. `cache_duration`) are never flagged.
 
 | Config option                              | Env variable                                    | Format                                              | Default           | Description                                                                                                                                                                                                                             |
 |--------------------------------------------|-------------------------------------------------|-----------------------------------------------------|-------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -2670,6 +2706,7 @@ variable before running the `ntfy` command (e.g. `export NTFY_LISTEN_HTTP=:80`).
 | `log-format`                               | `NTFY_LOG_FORMAT`                               | *string*                                            | `text`            | Defines the output format, can be text or json                                                                                                                                                                                          |
 | `log-file`                                 | `NTFY_LOG_FILE`                                 | *string*                                            | -                 | Defines the filename to write logs to. If this is not set, ntfy logs to stderr                                                                                                                                                          |
 | `log-level`                                | `NTFY_LOG_LEVEL`                                | *string*                                            | `info`            | Defines the default log level, can be one of trace, debug, info, warn or error                                                                                                                                                          |
+| `strict-config`                            | `NTFY_STRICT_CONFIG`                            | *boolean*                                           | `false`           | Fail on unknown config keys in the YAML config file instead of warning and ignoring them; see [Unknown config keys and strict mode](#unknown-config-keys-and-strict-mode)                                                              |
 
 The format for a *duration* is: `<number>(smhd)`, e.g. 30s, 20m, 1h or 3d.   
 The format for a *size* is: `<number>(GMK)`, e.g. 1G, 200M or 4000k.

@@ -13,12 +13,15 @@ import (
 	"heckel.io/ntfy/v2/server"
 )
 
-func sigHandlerConfigReload(config string) {
+func sigHandlerConfigReload(config string, strict bool) {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGHUP)
 	for range sigs {
 		log.Info("Partially hot reloading configuration ...")
-		inputSource, err := newYamlSourceFromFile(config, flagsServe)
+		// The input source is rebuilt into a new variable: if loading or validation fails
+		// (syntax errors, unknown keys in strict mode), we return before touching anything,
+		// so the last successfully loaded configuration stays in effect.
+		inputSource, err := newYamlSourceFromFile(config, flagsServe, strict)
 		if err != nil {
 			log.Warn("Hot reload failed: %s", err.Error())
 			continue

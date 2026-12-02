@@ -21,7 +21,7 @@ K: /some/file.pem
 `
 	require.Nil(t, os.WriteFile(filename, []byte(contents), 0600))
 
-	ctx, err := newYamlSourceFromFile(filename, flagsServe)
+	ctx, err := newYamlSourceFromFile(filename, flagsServe, false)
 	require.Nil(t, err)
 
 	listenHTTPS, err := ctx.String("listen-https")

@@ -15,7 +15,7 @@ const serviceName = "ntfy"
 
 // sigHandlerConfigReload is a no-op on Windows since SIGHUP is not available.
 // Windows users can restart the service to reload configuration.
-func sigHandlerConfigReload(config string) {
+func sigHandlerConfigReload(config string, strict bool) {
 	log.Debug("Config hot-reload via SIGHUP is not supported on Windows")
 }
 

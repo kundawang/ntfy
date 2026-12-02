@@ -34,6 +34,7 @@ func init() {
 var flagsServe = append(
 	append([]cli.Flag{}, flagsDefault...),
 	&cli.StringFlag{Name: "config", Aliases: []string{"c"}, EnvVars: []string{"NTFY_CONFIG_FILE"}, Value: server.DefaultConfigFile, Usage: "config file"},
+	&cli.BoolFlag{Name: strictConfigFlag, Aliases: []string{"strict_config"}, EnvVars: []string{"NTFY_STRICT_CONFIG"}, Usage: "fail on unknown config keys in the YAML config file instead of warning and ignoring them"},
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "base-url", Aliases: []string{"base_url", "B"}, EnvVars: []string{"NTFY_BASE_URL"}, Usage: "externally visible base URL for this host (e.g. https://ntfy.sh)"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "listen-http", Aliases: []string{"listen_http", "l"}, EnvVars: []string{"NTFY_LISTEN_HTTP"}, Value: server.DefaultListenHTTP, Usage: "ip:port used as HTTP listen address; several comma-separated addresses are allowed"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "listen-https", Aliases: []string{"listen_https", "L"}, EnvVars: []string{"NTFY_LISTEN_HTTPS"}, Usage: "ip:port used as HTTPS listen address"}),
@@ -649,7 +650,7 @@ func execServe(c *cli.Context) error {
 	}
 
 	// Set up hot-reloading of config
-	go sigHandlerConfigReload(config)
+	go sigHandlerConfigReload(config, c.Bool(strictConfigFlag))
 
 	// Run server
 	s, err := server.New(conf)

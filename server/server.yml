@@ -586,3 +586,13 @@
 # log-level-overrides:
 # log-format: text
 # log-file:
+#
+# Strict config mode.
+#
+# Unknown top-level keys in this file (e.g. a typo such as "cache-duraton") are normally logged as a
+# warning with their file, line and column, and the server continues with the option's default value.
+# Set strict-config to true to make unknown keys a fatal error instead, both at startup and during a
+# SIGHUP hot reload (a failed reload keeps the last valid configuration). Can also be enabled with
+# the --strict-config flag or the NTFY_STRICT_CONFIG environment variable.
+#
+# strict-config: false
