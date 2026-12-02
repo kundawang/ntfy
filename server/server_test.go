@@ -5442,9 +5442,10 @@ func toMessage(t *testing.T, s string) *model.Message {
 }
 
 func toHTTPError(t *testing.T, s string) *errHTTP {
-	var e errHTTP
+	var e errHTTPJSON
 	require.Nil(t, json.NewDecoder(strings.NewReader(s)).Decode(&e))
-	return &e
+	e.errHTTP.quota = e.Quota // Keep the decoded receipt reachable from the returned error
+	return &e.errHTTP
 }
 
 func readAll(t *testing.T, rc io.ReadCloser) string {

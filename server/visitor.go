@@ -7,6 +7,7 @@ import (
 	"heckel.io/ntfy/v2/limit"
 	"heckel.io/ntfy/v2/log"
 	"heckel.io/ntfy/v2/message"
+	"heckel.io/ntfy/v2/quota"
 	"heckel.io/ntfy/v2/user"
 	"heckel.io/ntfy/v2/util"
 	vis "heckel.io/ntfy/v2/visitor" // Aliased: the server has its own visitor type
@@ -42,6 +43,7 @@ type visitorEnv struct {
 	limitsConfig  *vis.Config    // The parts of config that keying and limit resolution need (see visitorConfigFrom)
 	ipLimits      *vis.Limits    // The config-based limits of visitors without a tier; never modified
 	limiter       *limit.Service // Decides on and counts usage, keyed by key
+	quota         *quota.Service // Mints quota receipts and keeps their per-identifier counters
 	subscriptions *subscriptionGauge
 	messageCache  *message.Cache
 	userManager   *user.Manager // May be nil
@@ -73,13 +75,14 @@ type visitorStats struct {
 	ResetAt                      time.Time // When the daily counts start over
 }
 
-func newVisitorEnv(conf *Config, limiter *limit.Service, messageCache *message.Cache, userManager *user.Manager) *visitorEnv {
+func newVisitorEnv(conf *Config, limiter *limit.Service, quotaService *quota.Service, messageCache *message.Cache, userManager *user.Manager) *visitorEnv {
 	limitsConfig := visitorConfigFrom(conf)
 	return &visitorEnv{
 		config:        conf,
 		limitsConfig:  limitsConfig,
 		ipLimits:      vis.LimitsFor(limitsConfig, nil),
 		limiter:       limiter,
+		quota:         quotaService,
 		subscriptions: newSubscriptionGauge(),
 		messageCache:  messageCache,
 		userManager:   userManager, // May be nil
@@ -481,4 +484,128 @@ func visitorConfigFrom(conf *Config) *vis.Config {
 		AttachmentDailyBandwidthLimit: conf.VisitorAttachmentDailyBandwidthLimit,
 		MessageExpiryDuration:         conf.CacheDuration,
 	}
+}
+
+// quotaID returns the visitor's opaque, day-stable identifier. Authenticated visitors whose limits
+// are keyed to their account get their own identifier space; everyone else (including a user
+// without a tier, whose limits are keyed to the IP) gets the anonymous space, so an account can
+// never be linked to an IP through matching identifiers.
+func (v *visitor) quotaID() quota.DayStableID {
+	if v.user != nil && v.user.Tier != nil {
+		return v.env.quota.AuthenticatedID(v.key)
+	}
+	return v.env.quota.AnonymousID(v.key)
+}
+
+// quotaKind maps a limit kind to its receipt name; an unknown kind maps to ""
+func quotaKind(kind limit.Kind) quota.Kind {
+	switch kind {
+	case limit.KindRequests:
+		return quota.KindRequests
+	case limit.KindMessages:
+		return quota.KindMessages
+	case limit.KindEmails:
+		return quota.KindEmails
+	case limit.KindCalls:
+		return quota.KindCalls
+	case limit.KindBandwidth:
+		return quota.KindBandwidth
+	case limit.KindTopics:
+		return quota.KindTopics
+	case limit.KindAccount:
+		return quota.KindAccount
+	case limit.KindAuth:
+		return quota.KindAuth
+	}
+	return ""
+}
+
+// recordQuotaOutcome stores one allowed/denied outcome under the visitor's identifier. Only the
+// identifier, the kind and the outcome are recorded: never the body, the topic, a token or an IP.
+func (v *visitor) recordQuotaOutcome(kind limit.Kind, outcome quota.Outcome) {
+	if qk := quotaKind(kind); qk != "" {
+		v.env.quota.Record(v.quotaID(), qk, outcome)
+	}
+}
+
+// quotaReceipt builds the receipt for the account endpoint: the identifier and its day, plus the
+// message limit as the representative windowed quota. The per-kind counters the server kept under
+// the identifier are included, without naming any other visitor.
+func (v *visitor) quotaReceipt() *apiQuotaReceipt {
+	id := v.quotaID()
+	rule := v.messageRule()
+	d := limit.Decision{
+		Kind:      rule.Kind,
+		Quota:     rule.Daily,
+		Window:    oneDay,
+		Remaining: zeroIfNegative(v.limits.MessageLimit - v.Stats().Messages),
+		Reset:     v.env.limiter.ResetAt(v.key).Sub(time.Now()),
+	}
+	return v.quotaReceiptFor(id, d, false)
+}
+
+// quotaDenialReceipt builds the receipt for a 429: the limit that denied, the remaining window,
+// and the identifier's counters for that kind
+func (v *visitor) quotaDenialReceipt(d limit.Decision) *apiQuotaReceipt {
+	return v.quotaReceiptFor(v.quotaID(), d, true)
+}
+
+// quotaReceiptFor assembles the wire receipt for an identifier and a decision
+func (v *visitor) quotaReceiptFor(id quota.DayStableID, d limit.Decision, denied bool) *apiQuotaReceipt {
+	resetAt := time.Now().Add(d.Reset)
+	receipt := &apiQuotaReceipt{
+		VisitorID: id.String(),
+		Day:       id.Day(),
+		ExpiresAt: dayEndUTC(time.Now()).Unix(),
+	}
+	// A check-only limiter (auth failures, account actions) denies with a bare decision: fill
+	// the bucket's quota, window and remaining tokens from the rule so the receipt is complete
+	if d.Quota <= 0 {
+		if rule, ok := v.ruleForKind(d.Kind); ok {
+			d.Quota = rule.Burst
+			d.Window = time.Duration(rule.Burst) * rule.Refill
+			d.Remaining = v.env.limiter.Tokens(v.key, rule)
+			if d.Reset <= 0 && rule.Refill > 0 {
+				d.Reset = rule.Refill // The next token is at most one refill away
+			}
+			resetAt = time.Now().Add(d.Reset)
+		}
+	}
+	if d.Quota > 0 {
+		var allowed, rejected int64
+		if qk := quotaKind(d.Kind); qk != "" {
+			counts := v.env.quota.Stats(id)
+			allowed, rejected = counts[qk][quota.OutcomeAllowed], counts[qk][quota.OutcomeDenied]
+		}
+		receipt.Limit = &apiQuotaLimit{
+			Kind:      d.Kind.String(),
+			Basis:     string(v.limits.Basis),
+			Quota:     d.Quota,
+			Window:    int64(d.Window.Seconds()),
+			Remaining: d.Remaining,
+			ResetAt:   resetAt.Unix(),
+			Denied:    denied,
+			Allowed:   allowed,
+			Rejected:  rejected,
+		}
+	}
+	return receipt
+}
+
+// ruleForKind returns the visitor's rule for a check-only kind (auth, account actions); false
+// for kinds whose decisions already carry their own quota
+func (v *visitor) ruleForKind(kind limit.Kind) (limit.Rule, bool) {
+	switch kind {
+	case limit.KindAuth:
+		return v.authRule(), true
+	case limit.KindAccount:
+		return v.accountRule(), true
+	}
+	return limit.Rule{}, false
+}
+
+// dayEndUTC returns the first instant of the next UTC day, i.e. when the identifier starts over
+func dayEndUTC(t time.Time) time.Time {
+	u := t.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
 }

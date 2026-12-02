@@ -304,6 +304,24 @@ into headers:
 | `Retry-After` | `3600` | whole seconds, rounded up (`retryAfterSeconds`); omitted when unknown or for state limits (subscriptions, topics, reservations) |
 | `RateLimit-Policy` | `"messages";q=250;w=86400` | draft-ietf-httpapi-ratelimit-headers, `setRateLimitHeaders` |
 | `RateLimit` | `"messages";r=249;t=3600` | also sent on successful publishes |
+| `X-Quota-Visitor-ID` | `q_anon_20261203_69781abc2f1d50bf` | opaque day-stable identifier, also in the JSON receipt |
+
+## Quota receipts (`quota` package)
+
+A shared egress IP makes the merged `250/250` counter undiagnosable for anonymous publishers, so each
+`GET /v1/account` response and each 429 body carries a quota receipt (`apiQuotaReceipt`): the checked limit's
+basis, quota, window, remaining units and reset time, the per-identifier allowed/rejected counters of the day, and
+the `visitor_id`.
+
+* `quota.Service.AnonymousID`/`AuthenticatedID` mint `q_<scope>_<YYYYMMDD>_<hmac[:16]>` from the visitor's limiter
+  key, the UTC day and a scope (`anon`/`user`), HMAC-SHA-256 keyed by a random per-process secret, or by a key
+  derived from `experimental-cluster-secret` (`NewForCluster`) so all nodes agree.
+* The scopes keep account-based and IP-based identities unlinkable: a user without a tier is keyed by the IP and
+  stays in `anon`; only a tiered user moves to `user`. The identifier is not reversible and contains no raw IP,
+  body, topic or token.
+* `visitor.recordQuotaOutcome` is called at every limiter decision site (requests, messages, emails, calls,
+  bandwidth, topics, account actions, auth); `quota.Service` keeps the counters in memory for the current UTC day
+  and prunes expired days every 10 minutes.
 
 ## Limit resolution
 

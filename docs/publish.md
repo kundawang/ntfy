@@ -4962,6 +4962,13 @@ but just in case, let's list them all:
 These limits can be changed on a per-user basis using [tiers](config.md#tiers). If [payments](config.md#payments) are enabled, a user tier can be changed by purchasing
 a higher tier. ntfy.sh offers multiple paid tiers, which allows for much hier limits than the ones listed above. 
 
+!!! info
+    When a limit rejects a request (HTTP 429), the response body and the `X-Quota-Visitor-ID` header carry a quota
+    receipt with the limit that fired, the current window, the remaining quota, and an opaque identifier that is
+    stable for the UTC day but cannot be turned back into your IP address. The same receipt is returned by
+    `GET /v1/account`; quote its `visitor_id` when reporting a rate-limit problem. See the
+    [rate limiting docs](config.md#rate-limiting) for details.
+
 !!! tip
     If you repeatedly exceed the limits on ntfy.sh, or otherwise abuse the service, your IP address may be temporarily
     banned. You can check if you have been banned at [am-i-banned.ntfy.sh](https://am-i-banned.ntfy.sh/).

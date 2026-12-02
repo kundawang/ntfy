@@ -394,6 +394,30 @@ type apiAccountBilling struct {
 	CancelAt     int64  `json:"cancel_at,omitempty"`
 }
 
+// apiQuotaReceipt is the privacy-preserving quota receipt, on GET /v1/account and on a 429. It
+// says which limit applied, how much of the window is left, and an opaque day-stable identifier
+// the visitor can quote back in a support request. The identifier cannot be turned into an IP or
+// user (see package quota), and expires at the end of its UTC day.
+type apiQuotaReceipt struct {
+	Limit     *apiQuotaLimit `json:"limit,omitempty"` // The limit that was checked; absent when no rule covers the request
+	VisitorID string         `json:"visitor_id"`      // Opaque, stable for the UTC day, different the next day
+	Day       string         `json:"day"`             // UTC day the identifier belongs to, "YYYYMMDD"
+	ExpiresAt int64          `json:"expires_at"`      // Unix seconds: when the identifier and its day start over
+}
+
+// apiQuotaLimit describes one checked limit: what it was based on, its window, and what is left
+type apiQuotaLimit struct {
+	Kind      string `json:"kind"`           // "requests", "messages", "emails", ... (see limit.Kind)
+	Basis     string `json:"basis"`          // "ip" or "tier": how the limit was derived
+	Quota     int64  `json:"quota"`          // The cap: the daily cap, or the token bucket burst
+	Window    int64  `json:"window_seconds"` // Length of the window the quota is measured over
+	Remaining int64  `json:"remaining"`      // Units left after the request
+	ResetAt   int64  `json:"reset_at"`       // Unix seconds: when the window starts over
+	Denied    bool   `json:"denied"`         // True on a 429: this limit is what rejected the request
+	Allowed   int64  `json:"allowed_today"`  // Admitted requests of this kind under the identifier, today
+	Rejected  int64  `json:"rejected_today"` // Rejected requests of this kind under the identifier, today
+}
+
 type apiAccountResponse struct {
 	Username      string                     `json:"username"`
 	Role          string                     `json:"role,omitempty"`
@@ -411,6 +435,7 @@ type apiAccountResponse struct {
 	Tier          *apiAccountTier            `json:"tier,omitempty"`
 	Limits        *apiAccountLimits          `json:"limits,omitempty"`
 	Stats         *apiAccountStats           `json:"stats,omitempty"`
+	Quota         *apiQuotaReceipt           `json:"quota,omitempty"`
 	Billing       *apiAccountBilling         `json:"billing,omitempty"`
 }
 

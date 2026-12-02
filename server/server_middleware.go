@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"heckel.io/ntfy/v2/limit"
+	"heckel.io/ntfy/v2/quota"
 	"heckel.io/ntfy/v2/user"
 	"heckel.io/ntfy/v2/util"
 )
@@ -24,6 +25,10 @@ const (
 const (
 	headerRateLimitPolicy = "RateLimit-Policy"
 	headerRateLimit       = "RateLimit"
+
+	// headerQuotaVisitorID carries the privacy-preserving day-stable identifier alongside the
+	// JSON receipt, so a client can capture it without parsing a body (e.g. from a failed PUT)
+	headerQuotaVisitorID = "X-Quota-Visitor-ID"
 )
 
 func (s *Server) limitRequests(next handleFunc) handleFunc {
@@ -31,8 +36,10 @@ func (s *Server) limitRequests(next handleFunc) handleFunc {
 		if util.ContainsIP(s.config.VisitorRequestExemptPrefixes, v.ip) {
 			return next(w, r, v)
 		} else if d := v.RequestAllowed(); !d.OK {
+			v.recordQuotaOutcome(limit.KindRequests, quota.OutcomeDenied)
 			return errHTTPTooManyRequestsLimitRequests.WithLimitDecision(d)
 		}
+		v.recordQuotaOutcome(limit.KindRequests, quota.OutcomeAllowed)
 		return next(w, r, v)
 	}
 }
@@ -60,11 +67,19 @@ func (s *Server) limitRequestsWithTopic(next handleFunc) handleFunc {
 		}
 		d := vrate.RequestAllowed()
 		if !d.OK {
+			vrate.recordQuotaOutcome(limit.KindRequests, quota.OutcomeDenied)
 			return errHTTPTooManyRequestsLimitRequests.WithLimitDecision(d)
 		}
+		vrate.recordQuotaOutcome(limit.KindRequests, quota.OutcomeAllowed)
 		setRateLimitHeaders(w, d)
+		setQuotaVisitorIDHeader(w, vrate)
 		return next(w, r, v)
 	}
+}
+
+// setQuotaVisitorIDHeader exposes the visitor's opaque day-stable identifier as a response header
+func setQuotaVisitorIDHeader(w http.ResponseWriter, v *visitor) {
+	w.Header().Set(headerQuotaVisitorID, v.quotaID().String())
 }
 
 // setRateLimitHeaders adds the decision's limit as a policy named after its kind, e.g.

@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"heckel.io/ntfy/v2/limit"
 	"heckel.io/ntfy/v2/log"
 	"heckel.io/ntfy/v2/model"
+	"heckel.io/ntfy/v2/quota"
 	"heckel.io/ntfy/v2/twilio"
 	"heckel.io/ntfy/v2/user"
 	"heckel.io/ntfy/v2/util"
@@ -31,8 +33,10 @@ func (s *Server) handleAccountCreate(w http.ResponseWriter, r *http.Request, v *
 			return errHTTPUnauthorized // Cannot create account from user context
 		}
 		if d := v.AccountActionAllowed(); !d.OK {
+			v.recordQuotaOutcome(limit.KindAccount, quota.OutcomeDenied)
 			return errHTTPTooManyRequestsLimitAccountActions.WithLimitDecision(d)
 		}
+		v.recordQuotaOutcome(limit.KindAccount, quota.OutcomeAllowed)
 	}
 	newAccount, err := readJSONWithLimit[apiAccountCreateRequest](r.Body, jsonBodyBytesLimit, false)
 	if err != nil {
@@ -208,6 +212,8 @@ func (s *Server) handleAccountGet(w http.ResponseWriter, r *http.Request, v *vis
 		response.Username = user.Everyone
 		response.Role = string(user.RoleAnonymous)
 	}
+	response.Quota = v.quotaReceipt()
+	setQuotaVisitorIDHeader(w, v)
 	return s.writeJSON(w, response)
 }
 
@@ -713,8 +719,10 @@ func (s *Server) handleAccountEmailAdd(w http.ResponseWriter, r *http.Request, v
 	}
 	// Rate limit (counts against the user's email quota)
 	if d := v.EmailAllowed(); !d.OK {
+		v.recordQuotaOutcome(limit.KindEmails, quota.OutcomeDenied)
 		return errHTTPTooManyRequestsLimitEmails.WithLimitDecision(d)
 	}
+	v.recordQuotaOutcome(limit.KindEmails, quota.OutcomeAllowed)
 	logvr(v, r).Tag(tagAccount).Field("email", req.Email).Info("Starting email verification")
 	if err := s.enqueueEmailVerification(u.ID, req.Email); err != nil {
 		return err
@@ -806,8 +814,10 @@ func (s *Server) handleAccountEmailResend(w http.ResponseWriter, r *http.Request
 		return errHTTPBadRequestEmailAddressInvalid
 	}
 	if d := v.EmailAllowed(); !d.OK {
+		v.recordQuotaOutcome(limit.KindEmails, quota.OutcomeDenied)
 		return errHTTPTooManyRequestsLimitEmails.WithLimitDecision(d)
 	}
+	v.recordQuotaOutcome(limit.KindEmails, quota.OutcomeAllowed)
 	logvr(v, r).Tag(tagAccount).Field("email", req.Email).Info("Resending email verification")
 	if err := s.enqueueEmailVerification(u.ID, req.Email); err != nil {
 		return err
@@ -841,8 +851,10 @@ func (s *Server) handleAccountPasswordResetRequest(w http.ResponseWriter, r *htt
 	}
 	// Rate limit via the shared per-visitor account-creation bucket (no new limiter/config)
 	if d := v.AccountActionAllowed(); !d.OK {
+		v.recordQuotaOutcome(limit.KindAccount, quota.OutcomeDenied)
 		return errHTTPTooManyRequestsLimitAccountActions.WithLimitDecision(d)
 	}
+	v.recordQuotaOutcome(limit.KindAccount, quota.OutcomeAllowed)
 	v.AccountActionPerformed() // Consume a token on every request (including no-match), to throttle probing
 	identifier := strings.TrimSpace(req.Identifier)
 	if identifier != "" && s.config.BaseURL != "" {

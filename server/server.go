@@ -43,6 +43,7 @@ import (
 	"heckel.io/ntfy/v2/metrics"
 	"heckel.io/ntfy/v2/model"
 	"heckel.io/ntfy/v2/payments"
+	"heckel.io/ntfy/v2/quota"
 	tp "heckel.io/ntfy/v2/topic"
 	"heckel.io/ntfy/v2/twilio"
 	"heckel.io/ntfy/v2/user"
@@ -68,6 +69,7 @@ type Server struct {
 	topics            map[string]*topic
 	limiter           *limit.Service // Decides on and counts the visitors' usage, keyed by visitor key
 	visitors          *visitorEnv    // Shared by all visitors, which are built per request
+	quota             *quota.Service // Mints the privacy-preserving quota receipts and keeps their counters
 	topicService      *tp.Service    // Cluster-wide topic state: subscriber activity and rate visitors of the UnifiedPush topics
 	ban               *ban.Service   // Abuse ban-feed; nil when the feature is disabled (no ban file)
 	firebaseClient    *firebaseClient
@@ -362,7 +364,10 @@ func New(conf *Config) (*Server, error) {
 		Store:       createUsageStore(pool, userDB),
 		TrackDeltas: conf.ClusterListen != "", // Drained by the cluster's bucket gossip
 	})
-	s.visitors = newVisitorEnv(conf, s.limiter, messageCache, userManager)
+	// Clustered nodes must mint identical day-stable identifiers, so the HMAC key is derived
+	// from the shared cluster secret; a single node gets a random per-process key
+	s.quota = quota.NewForCluster(conf.ClusterSecret)
+	s.visitors = newVisitorEnv(conf, s.limiter, s.quota, messageCache, userManager)
 	s.topicService = tp.New(createTopicStore(pool, userDB))
 	s.firebaseClient = firebaseClient
 	if pool != nil {
@@ -664,6 +669,7 @@ func (s *Server) stop() {
 		s.cluster.Close() // After the listeners, so its last round of buckets has all they used; before the databases, so it can deregister the node
 	}
 	s.limiter.Close()      // Writes the unflushed daily counts, before the databases close under it
+	s.quota.Close()        // Stops the receipt counter prune loop
 	s.topicService.Close() // Likewise, the changed topics
 	s.closeDatabases()
 	if s.ban != nil {
@@ -726,6 +732,10 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, v *visitor,
 	}
 	if httpErr.decision != nil {
 		setRateLimitHeaders(w, *httpErr.decision)
+		// Attach the privacy-preserving quota receipt: the limit that denied, the window and
+		// remaining quota, and an identifier the visitor can quote without revealing its IP.
+		httpErr = httpErr.WithQuotaReceipt(v.quotaDenialReceipt(*httpErr.decision))
+		setQuotaVisitorIDHeader(w, v)
 	}
 	ev := logvr(v, r).Err(err)
 	if websocket.IsWebSocketUpgrade(r) {
@@ -1046,8 +1056,10 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request, v *visitor) 
 		bandwidthVisitor = s.visitor(m.Sender, nil)
 	}
 	if d := bandwidthVisitor.BandwidthAllowed(size); !d.OK {
+		bandwidthVisitor.recordQuotaOutcome(limit.KindBandwidth, quota.OutcomeDenied)
 		return errHTTPTooManyRequestsLimitAttachmentBandwidth.With(m).WithLimitDecision(d)
 	}
+	bandwidthVisitor.recordQuotaOutcome(limit.KindBandwidth, quota.OutcomeAllowed)
 	// Actually send file
 	if m.Attachment.Name != "" {
 		w.Header().Set("Content-Disposition", "attachment; filename="+strconv.Quote(m.Attachment.Name))
@@ -1139,9 +1151,12 @@ func (s *Server) handlePublishInternal(w http.ResponseWriter, r *http.Request, v
 	} else if !util.ContainsIP(s.config.VisitorRequestExemptPrefixes, v.ip) {
 		d := vrate.MessageAllowed()
 		if !d.OK {
+			vrate.recordQuotaOutcome(limit.KindMessages, quota.OutcomeDenied)
 			return nil, errHTTPTooManyRequestsLimitMessages.With(t).WithLimitDecision(d)
 		}
+		vrate.recordQuotaOutcome(limit.KindMessages, quota.OutcomeAllowed)
 		setRateLimitHeaders(w, d)
+		setQuotaVisitorIDHeader(w, vrate)
 	}
 	if email != "" {
 		var httpErr *errHTTP
@@ -1149,8 +1164,10 @@ func (s *Server) handlePublishInternal(w http.ResponseWriter, r *http.Request, v
 		if httpErr != nil {
 			return nil, httpErr.With(t)
 		} else if d := vrate.EmailAllowed(); !d.OK {
+			vrate.recordQuotaOutcome(limit.KindEmails, quota.OutcomeDenied)
 			return nil, errHTTPTooManyRequestsLimitEmails.With(t).WithLimitDecision(d)
 		}
+		vrate.recordQuotaOutcome(limit.KindEmails, quota.OutcomeAllowed)
 	}
 	if call != "" {
 		var httpErr *errHTTP
@@ -1158,8 +1175,10 @@ func (s *Server) handlePublishInternal(w http.ResponseWriter, r *http.Request, v
 		if httpErr != nil {
 			return nil, httpErr.With(t)
 		} else if d := vrate.CallAllowed(); !d.OK {
+			vrate.recordQuotaOutcome(limit.KindCalls, quota.OutcomeDenied)
 			return nil, errHTTPTooManyRequestsLimitCalls.With(t).WithLimitDecision(d)
 		}
+		vrate.recordQuotaOutcome(limit.KindCalls, quota.OutcomeAllowed)
 	}
 	if m.PollID != "" {
 		m = model.NewPollRequestMessage(t.ID, m.PollID)
@@ -1287,9 +1306,12 @@ func (s *Server) handleActionMessage(w http.ResponseWriter, r *http.Request, v *
 	if !util.ContainsIP(s.config.VisitorRequestExemptPrefixes, v.ip) {
 		d := vrate.MessageAllowed()
 		if !d.OK {
+			vrate.recordQuotaOutcome(limit.KindMessages, quota.OutcomeDenied)
 			return errHTTPTooManyRequestsLimitMessages.With(t).WithLimitDecision(d)
 		}
+		vrate.recordQuotaOutcome(limit.KindMessages, quota.OutcomeAllowed)
 		setRateLimitHeaders(w, d)
+		setQuotaVisitorIDHeader(w, vrate)
 	}
 	sequenceID, e := s.sequenceIDFromPath(r.URL.Path)
 	if e != nil {
@@ -1734,8 +1756,10 @@ func (s *Server) handleSubscribeHTTP(w http.ResponseWriter, r *http.Request, v *
 		// written.
 		if meterPollBandwidth {
 			if d := v.BandwidthAllowed(int64(len(encoded))); !d.OK {
+				v.recordQuotaOutcome(limit.KindBandwidth, quota.OutcomeDenied)
 				return errHTTPTooManyRequestsLimitAttachmentBandwidth.WithLimitDecision(d)
 			}
+			v.recordQuotaOutcome(limit.KindBandwidth, quota.OutcomeAllowed)
 		}
 		wlock.Lock()
 		defer wlock.Unlock()
@@ -2181,8 +2205,10 @@ func (s *Server) topicsFromIDs(v *visitor, ids ...string) ([]*topic, error) {
 			}
 			if v != nil {
 				if d := v.TopicCreationAllowed(); !d.OK {
+					v.recordQuotaOutcome(limit.KindTopics, quota.OutcomeDenied)
 					return nil, errHTTPTooManyRequestsLimitTopicCreation.WithLimitDecision(d)
 				}
+				v.recordQuotaOutcome(limit.KindTopics, quota.OutcomeAllowed)
 			}
 			s.topics[id] = newTopic(id)
 		}

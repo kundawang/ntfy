@@ -1954,6 +1954,30 @@ over), e.g. `RateLimit-Policy: "messages";q=250;w=86400` and `RateLimit: "messag
 `visitor-request-limit-exempt-hosts`) and unlimited limits do not get a policy. With multiple ntfy nodes, the remaining
 daily messages are the answering node's view, which may lag the others' by a few seconds.
 
+#### Quota receipts and the visitor identifier
+
+Anonymous visitors behind one shared egress IP share one set of limits, so a `250/250` counter cannot by itself tell
+whether another task on the same address used the quota or the counting went wrong. To make this diagnosable without
+exposing anyone's IP address, every `GET /v1/account` response and every rate-limit rejection (HTTP 429) carries a
+**quota receipt**:
+
+* the limit that was checked (`kind`), how it was derived (`basis`: `ip` or `tier`), its `quota` and window,
+  the `remaining` units, and when the window resets (`reset_at`);
+* `allowed_today` and `rejected_today`: how many requests of that kind the server admitted and rejected under the
+  identifier during its current day;
+* `visitor_id`: an opaque identifier of the form `q_<scope>_<day>_<hex>` (also sent as the `X-Quota-Visitor-ID`
+  response header), `day` and `expires_at`.
+
+The identifier is an HMAC over the visitor's limiter key and the UTC day: it is stable for one day for everyone sharing
+one limit key, changes at the UTC day boundary, and cannot be reversed into an IP address or user. On a cluster every
+node mints the same identifier because the HMAC key is derived from the shared `experimental-cluster-secret`; a single
+node uses a random per-process key. The two scopes never overlap: visitors whose limits are keyed to their account get
+`q_user_...` identifiers, while anonymous visitors (including users without a tier, who share the IP key) get
+`q_anon_...`, so an account can never be linked to an IP through matching identifiers. The server keeps the
+per-identifier counters for the current UTC day only and removes the expired day's rows on its next prune. The receipt
+never contains message bodies, topics, access tokens or raw IP addresses; the forwarded-header rules of `behind-proxy`
+and `proxy-trusted-prefixes` are the only inputs to the identity behind it.
+
 ### General limits
 Let's do the easy limits first:
 

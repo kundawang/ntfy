@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"heckel.io/ntfy/v2/limit"
+	"heckel.io/ntfy/v2/quota"
 	"heckel.io/ntfy/v2/user"
 )
 
@@ -39,6 +41,7 @@ func (s *Server) maybeAuthenticate(r *http.Request) (*http.Request, *visitor, er
 	}
 	// If we're trying to auth, check the rate limiter first
 	if d := vip.AuthAllowed(); !d.OK {
+		vip.recordQuotaOutcome(limit.KindAuth, quota.OutcomeDenied)
 		return r, vip, errHTTPTooManyRequestsLimitAuthFailure.WithLimitDecision(d) // Always return visitor, even when error occurs!
 	}
 	u, err := s.authenticate(r, header)
