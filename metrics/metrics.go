@@ -37,6 +37,15 @@ var (
 	FirebaseLimited = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "ntfy_firebase_limited_total", // Not sent to Firebase by the per-visitor or per-topic limit
 	})
+	FirebaseDeviceSendSuccess = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ntfy_firebase_device_send_success_total", // Per-token FCM sends to registered devices that succeeded
+	})
+	FirebaseDeviceSendFailure = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ntfy_firebase_device_send_failure_total", // Per-token FCM sends that failed after retries
+	})
+	FirebaseDeviceTokenRemoved = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ntfy_firebase_device_token_removed_total", // Registered tokens removed because FCM reported them invalid
+	})
 	EmailsPublishedSuccess = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "ntfy_emails_sent_success",
 	})
@@ -139,6 +148,9 @@ func init() {
 		FirebasePublishedSuccess,
 		FirebasePublishedFailure,
 		FirebaseLimited,
+		FirebaseDeviceSendSuccess,
+		FirebaseDeviceSendFailure,
+		FirebaseDeviceTokenRemoved,
 		EmailsPublishedSuccess,
 		EmailsPublishedFailure,
 		EmailsReceivedSuccess,

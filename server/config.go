@@ -31,6 +31,7 @@ const (
 	DefaultFirebaseKeepaliveInterval            = 3 * time.Hour          // ~control topic (Android), not too frequently to save battery
 	DefaultFirebasePollInterval                 = 20 * time.Minute       // ~poll topic (iOS), max. 2-3 times per hour (see docs)
 	DefaultFirebaseQuotaExceededPenaltyDuration = 10 * time.Minute       // Time that over-users are locked out of Firebase if it returns "quota exceeded"
+	DefaultFirebaseDeviceConcurrency            = 8                      // Max concurrent per-token FCM sends per publish (experimental-firebase-devices)
 	DefaultStripePriceCacheDuration             = 3 * time.Hour          // Time to keep Stripe prices cached in memory before a refresh is needed
 	DefaultClusterBatchLinger                   = 500 * time.Millisecond // How long fan-out messages wait to form a per-peer batch (experimental clustering)
 	DefaultClusterRole                          = cluster.RoleActive     // Active nodes take client traffic, lead and fence (experimental clustering)
@@ -148,6 +149,8 @@ type Config struct {
 	ClusterDrainDuration                 time.Duration // On shutdown, how long an active node takes to close its streams so they reconnect to other nodes; 0 disables
 	FirebaseKeyFile                      string
 	FirebaseLimit                        *FirebaseLimits // Limit Firebase messages per visitor and topic, against FCM's topic fanout limit; goes away with token-based delivery
+	FirebaseDeviceDelivery               bool            // Opt-in device registration and per-token FCM delivery (experimental); old clients keep using topic push
+	FirebaseDeviceConcurrency            int             // Bounded concurrency for per-token FCM sends; 0 uses DefaultFirebaseDeviceConcurrency
 	CacheFile                            string
 	CacheDuration                        time.Duration
 	CacheStartupQueries                  string
@@ -289,6 +292,8 @@ func NewConfig() *Config {
 		ClusterDrainDuration:                 DefaultClusterDrainDuration,
 		FirebaseKeyFile:                      "",
 		FirebaseLimit:                        nil,
+		FirebaseDeviceDelivery:               false,
+		FirebaseDeviceConcurrency:            DefaultFirebaseDeviceConcurrency,
 		CacheFile:                            "",
 		CacheDuration:                        DefaultCacheDuration,
 		CacheStartupQueries:                  "",

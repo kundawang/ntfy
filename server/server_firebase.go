@@ -147,6 +147,32 @@ func (c *firebaseSenderImpl) Send(m *messaging.Message) error {
 	return err
 }
 
+// SendToToken sends a message addressed to a single FCM registration token (the per-device
+// delivery path). Unlike Send, it keeps the raw HTTP response on errors (status and
+// Retry-After header) so the device delivery layer can honor 429 Retry-After waits and purge
+// invalid tokens.
+func (c *firebaseSenderImpl) SendToToken(ctx context.Context, token string, m *messaging.Message) error {
+	start := time.Now()
+	//lint:ignore SA1019 Message.Token is the FCM registration-token target serialized as
+	// "token"; the SDK's suggested Fid field targets Firebase Installation IDs instead.
+	m.Token = token
+	m.Topic = ""
+	_, err := c.client.Send(ctx, m)
+	if err != nil && messaging.IsUnregistered(err) {
+		return fmt.Errorf("%w: %v", errFCMInvalidToken, err)
+	} else if err != nil {
+		if resp := errorutils.HTTPResponse(err); resp != nil {
+			response := newFirebaseResponse(resp)
+			response.duration = time.Since(start)
+			return &firebaseSendError{
+				err:      err,
+				response: response,
+			}
+		}
+	}
+	return err
+}
+
 // newFirebaseResponse extracts the status, Retry-After header and (truncated) body of a failed FCM
 // response. The SDK hands out a buffered copy of the response, so reading the body here is safe.
 func newFirebaseResponse(resp *http.Response) *firebaseResponse {
@@ -176,7 +202,17 @@ func (e *firebaseSendError) Context() log.Context {
 	}
 }
 
-// toFirebaseMessage converts a message to a Firebase message.
+// toFirebaseMessage converts a message to a Firebase topic message (the legacy client path).
+// Authorization is evaluated for the anonymous principal, exactly as before.
+func toFirebaseMessage(m *model.Message, auther user.Auther) (*messaging.Message, error) {
+	return toFirebaseTargetMessage(m, auther, nil)
+}
+
+// toFirebaseTargetMessage converts a message to a Firebase message addressed to m.Topic. The
+// principal is the device the message is built for (nil = anonymous, used by topic fan-out and
+// unauthenticated devices): if it may not read the topic, the message is downgraded to a poll
+// request so protected content never leaves the server in the push payload. Callers doing
+// per-token delivery set Message.Token and clear Message.Topic afterwards.
 //
 // Normal messages ("message"):
 //   - For Android, we can receive data messages from Firebase and process them as code, so we just send all fields
@@ -192,11 +228,11 @@ func (e *firebaseSendError) Context() log.Context {
 //     does not allow any background or scheduled activity at all.
 //
 // Poll request messages ("poll_request"):
-//   - Normal messages are turned into poll request messages if anonymous users are not allowed to read the message.
+//   - Normal messages are turned into poll request messages if the principal is not allowed to read the message.
 //     On Android, this will trigger the app to poll the topic and thereby displaying new messages.
 //   - If UpstreamBaseURL is set, messages are forwarded as poll requests to an upstream server and then forwarded
 //     to Firebase here. This is mainly for iOS to support self-hosted servers.
-func toFirebaseMessage(m *model.Message, auther user.Auther) (*messaging.Message, error) {
+func toFirebaseTargetMessage(m *model.Message, auther user.Auther, principal *user.User) (*messaging.Message, error) {
 	var data map[string]string // Mostly matches https://ntfy.sh/docs/subscribe/api/#json-message-format
 	var apnsConfig *messaging.APNSConfig
 	switch m.Event {
@@ -229,14 +265,15 @@ func toFirebaseMessage(m *model.Message, auther user.Auther) (*messaging.Message
 		apnsConfig = createAPNSBackgroundConfig(data)
 	case model.MessageEvent:
 		if auther != nil {
-			// If "anonymous read" for a topic is not allowed, we cannot send the message along
-			// via Firebase. Instead, we send a "poll_request" message, asking the client to poll.
+			// If the target principal (anonymous for topic push, the registered device user for
+			// token delivery) is not allowed to read a topic, we cannot send the message along via
+			// Firebase. Instead, we send a "poll_request" message, asking the client to poll.
 			//
 			// The data map needs to contain all the fields for it to function properly. If not all
 			// fields are set, the iOS app fails to decode the message.
 			//
 			// See https://github.com/binwiederhier/ntfy/pull/1345
-			if err := auther.Authorize(nil, m.Topic, user.PermissionRead); err != nil {
+			if err := auther.Authorize(principal, m.Topic, user.PermissionRead); err != nil {
 				m = toPollRequest(m)
 			}
 		}

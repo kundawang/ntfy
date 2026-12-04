@@ -1657,6 +1657,41 @@ experimental-firebase-limit: "visitor-burst=5,visitor-refill=1m,topic-burst=10,t
     This option is experimental and will go away in the future, once ntfy delivers to device tokens instead of FCM
     topics (see [#2249](https://github.com/binwiederhier/ntfy/issues/2249)).
 
+### Per-device token delivery (experimental)
+
+In addition to FCM topic fan-out, ntfy can deliver messages directly to registered FCM registration
+tokens. This avoids the project-level topic fan-out limit at peak load. The feature is opt-in and
+requires `firebase-key-file`:
+
+```
+experimental-firebase-devices: true
+# Max concurrent per-token FCM sends per published message (default: 8)
+experimental-firebase-device-concurrency: 8
+```
+
+A compatible client reports its FCM token together with its **complete** subscription set with an
+idempotent `PUT /v1/firebase/devices` request (repeating the report changes nothing; a report without
+a topic unsubscribes that topic):
+
+```json
+{
+  "token": "fcm-registration-token",
+  "device": "stable-device-id",
+  "subscriptions": ["mytopic", "another-topic"]
+}
+```
+
+`DELETE /v1/firebase/devices` with `{"token": "..."}` (or `{"device": "..."}`) unregisters a device.
+On publish, the server sends one deduplicated message per valid token subscribed to the topic, with
+bounded concurrency; FCM `429` responses are retried after the `Retry-After` delay, and tokens FCM
+reports as invalid are removed. Delivery re-checks read permission against the current access control
+list for the registering principal: a revoked subscription or ACL never pushes protected content, and
+unauthorized topics are downgraded to `poll_request` messages (which contain no message body). Clients
+that never register continue to receive the legacy FCM topic push, so the topic path stays enabled.
+
+This slice keeps the device registry in memory on each server node; it is intended for single-node and
+the experimental rollout path, with a persistent store to follow.
+
 ## iOS instant notifications
 Unlike Android, iOS heavily restricts background processing, which sadly makes it impossible to implement instant 
 push notifications without a central server. 
@@ -2590,6 +2625,8 @@ variable before running the `ntfy` command (e.g. `export NTFY_LISTEN_HTTP=:80`).
 | `cert-file`                                | `NTFY_CERT_FILE`                                | *filename*                                          | -                 | HTTPS/TLS certificate file, only used if `listen-https` is set.                                                                                                                                                                         |
 | `firebase-key-file`                        | `NTFY_FIREBASE_KEY_FILE`                        | *filename*                                          | -                 | If set, also publish messages to a Firebase Cloud Messaging (FCM) topic for your app. This is optional and only required to save battery when using the Android app. See [Firebase (FCM)](#firebase-fcm).                               |
 | `experimental-firebase-limit`              | `NTFY_EXPERIMENTAL_FIREBASE_LIMIT`              | *string*, e.g. `defaults`                           | -                 | If set, limit the messages sent to Firebase per visitor and topic, against FCM's topic fanout limit. Experimental, will go away in the future. See [Firebase (FCM)](#firebase-fcm).                                                     |
+| `experimental-firebase-devices`             | `NTFY_EXPERIMENTAL_FIREBASE_DEVICES`            | *bool*                                               | `false`           | Enable the optional server-side FCM device registration (`PUT /v1/firebase/devices`) and per-token delivery path. Requires `firebase-key-file`; old clients keep using FCM topics. Experimental. See [Per-device token delivery](#per-device-token-delivery-experimental). |
+| `experimental-firebase-device-concurrency`  | `NTFY_EXPERIMENTAL_FIREBASE_DEVICE_CONCURRENCY`  | *int*                                                | `8`               | Maximum concurrent per-token FCM sends per published message when `experimental-firebase-devices` is enabled.                                                                                                                                              |
 | `database-url`                             | `NTFY_DATABASE_URL`                             | *string (connection URL)*                           | -                 | PostgreSQL connection string (e.g. `postgres://user:pass@host:5432/ntfy`). If set, uses PostgreSQL for all database-backed stores (message cache, user manager, web push) instead of SQLite. See [database options](#database-options). |
 | `experimental-cluster-node-id`             | `NTFY_EXPERIMENTAL_CLUSTER_NODE_ID`             | *string*                                            | -                 | Experimental, not ready for production. Stable per-node identifier (e.g. the hostname).                                                                                                                                                 |
 | `experimental-cluster-listen`              | `NTFY_EXPERIMENTAL_CLUSTER_LISTEN`              | `[host]:port`                                       | -                 | Experimental, not ready for production. Private listen address for node-to-node traffic; setting it enables clustering (requires `database-url`).                                                                                        |
@@ -2714,6 +2751,8 @@ OPTIONS:
    --cert-file value, --cert_file value, -E value                                                                         certificate file, if listen-https is set [$NTFY_CERT_FILE]
    --firebase-key-file value, --firebase_key_file value, -F value                                                         Firebase credentials file; if set additionally publish to FCM topic [$NTFY_FIREBASE_KEY_FILE]
    --experimental-firebase-limit value, --experimental_firebase_limit value                                               limit Firebase messages per visitor and topic, e.g. 'defaults' or 'visitor-burst=5,visitor-refill=1m,topic-burst=10,topic-refill=6m' (experimental, for FCM's topic fanout limit; will be removed in a future release) [$NTFY_EXPERIMENTAL_FIREBASE_LIMIT]
+   --experimental-firebase-devices, --experimental_firebase_devices                                                       enable server-side FCM device registration and per-token delivery (experimental; requires firebase-key-file; old clients keep using FCM topics) [$NTFY_EXPERIMENTAL_FIREBASE_DEVICES]
+   --experimental-firebase-device-concurrency value, --experimental_firebase_device_concurrency value                      maximum concurrent per-token FCM sends per published message when experimental-firebase-devices is enabled (default: 8) [$NTFY_EXPERIMENTAL_FIREBASE_DEVICE_CONCURRENCY]
    --cache-file value, --cache_file value, -C value                                                                       cache file used for message caching [$NTFY_CACHE_FILE]
    --cache-duration since, --cache_duration since, -b since                                                               buffer messages for this time to allow since requests (default: "12h") [$NTFY_CACHE_DURATION]
    --cache-batch-size value, --cache_batch_size value                                                                     max size of messages to batch together when writing to message cache (if zero, writes are synchronous) (default: 0) [$NTFY_BATCH_SIZE]

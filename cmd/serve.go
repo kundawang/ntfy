@@ -44,6 +44,8 @@ var flagsServe = append(
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "cert-file", Aliases: []string{"cert_file", "E"}, EnvVars: []string{"NTFY_CERT_FILE"}, Usage: "certificate file, if listen-https is set"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "firebase-key-file", Aliases: []string{"firebase_key_file", "F"}, EnvVars: []string{"NTFY_FIREBASE_KEY_FILE"}, Usage: "Firebase credentials file; if set additionally publish to FCM topic"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "experimental-firebase-limit", Aliases: []string{"experimental_firebase_limit"}, EnvVars: []string{"NTFY_EXPERIMENTAL_FIREBASE_LIMIT"}, Usage: "limit Firebase messages per visitor and topic, e.g. 'defaults' or 'visitor-burst=5,visitor-refill=1m,topic-burst=10,topic-refill=6m' (experimental, for FCM's topic fanout limit; will be removed in a future release)"}),
+	altsrc.NewBoolFlag(&cli.BoolFlag{Name: "experimental-firebase-devices", Aliases: []string{"experimental_firebase_devices"}, EnvVars: []string{"NTFY_EXPERIMENTAL_FIREBASE_DEVICES"}, Value: false, Usage: "enable server-side FCM device registration and per-token delivery (experimental; requires firebase-key-file; old clients keep using FCM topics)"}),
+	altsrc.NewIntFlag(&cli.IntFlag{Name: "experimental-firebase-device-concurrency", Aliases: []string{"experimental_firebase_device_concurrency"}, EnvVars: []string{"NTFY_EXPERIMENTAL_FIREBASE_DEVICE_CONCURRENCY"}, Value: server.DefaultFirebaseDeviceConcurrency, Usage: "maximum concurrent per-token FCM sends per published message when experimental-firebase-devices is enabled"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "database-url", Aliases: []string{"database_url"}, EnvVars: []string{"NTFY_DATABASE_URL"}, Usage: "PostgreSQL connection string for database-backed stores (e.g. postgres://user:pass@host:5432/ntfy)"}),
 	altsrc.NewStringSliceFlag(&cli.StringSliceFlag{Name: "database-replica-urls", Aliases: []string{"database_replica_urls"}, EnvVars: []string{"NTFY_DATABASE_REPLICA_URLS"}, Usage: "PostgreSQL read replica connection strings for offloading read queries"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "experimental-cluster-node-id", Aliases: []string{"experimental_cluster_node_id"}, EnvVars: []string{"NTFY_EXPERIMENTAL_CLUSTER_NODE_ID"}, Usage: "stable per-node identifier for the cluster node registry (required in cluster mode)"}),
@@ -168,6 +170,8 @@ func execServe(c *cli.Context) error {
 	certFile := c.String("cert-file")
 	firebaseKeyFile := c.String("firebase-key-file")
 	firebaseLimitStr := c.String("experimental-firebase-limit")
+	firebaseDeviceDelivery := c.Bool("experimental-firebase-devices")
+	firebaseDeviceConcurrency := c.Int("experimental-firebase-device-concurrency")
 	databaseURL := c.String("database-url")
 	databaseReplicaURLs := c.StringSlice("database-replica-urls")
 	clusterNodeID := c.String("experimental-cluster-node-id")
@@ -387,6 +391,10 @@ func execServe(c *cli.Context) error {
 		return errors.New("if set, FCM key file must exist")
 	} else if firebaseKeyFile != "" && !server.FirebaseAvailable {
 		return errors.New("cannot set firebase-key-file, support for Firebase is not available (nofirebase)")
+	} else if firebaseDeviceDelivery && firebaseKeyFile == "" {
+		return errors.New("experimental-firebase-devices requires firebase-key-file to be set (FCM credentials)")
+	} else if firebaseDeviceConcurrency < 0 {
+		return errors.New("experimental-firebase-device-concurrency must be positive or zero (zero uses the default)")
 	} else if webPushPublicKey != "" && (webPushPrivateKey == "" || (webPushFile == "" && databaseURL == "") || webPushEmailAddress == "" || baseURL == "") {
 		return errors.New("if web push is enabled, web-push-private-key, web-push-public-key, web-push-file (or database-url), web-push-email-address, and base-url should be set. run 'ntfy webpush keys' to generate keys")
 	} else if keepaliveInterval < 5*time.Second {
@@ -549,6 +557,8 @@ func execServe(c *cli.Context) error {
 	conf.CertFile = certFile
 	conf.FirebaseKeyFile = firebaseKeyFile
 	conf.FirebaseLimit = firebaseLimit
+	conf.FirebaseDeviceDelivery = firebaseDeviceDelivery
+	conf.FirebaseDeviceConcurrency = firebaseDeviceConcurrency
 	conf.CacheFile = cacheFile
 	conf.CacheDuration = cacheDuration
 	conf.CacheStartupQueries = cacheStartupQueries

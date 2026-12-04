@@ -71,6 +71,7 @@ type Server struct {
 	topicService      *tp.Service    // Cluster-wide topic state: subscriber activity and rate visitors of the UnifiedPush topics
 	ban               *ban.Service   // Abuse ban-feed; nil when the feature is disabled (no ban file)
 	firebaseClient    *firebaseClient
+	firebaseDevices   *firebaseDeviceDelivery // Optional per-token FCM device registration/delivery; nil when disabled or no Firebase
 	twilio            *twilio.Client
 	messages          int64                               // Total number of messages (persisted if messageCache enabled)
 	messagesHistory   []int64                             // Last n values of the messages counter, used to determine rate
@@ -126,6 +127,7 @@ var (
 	apiConfigPath                                        = "/v1/config"
 	apiStatsPath                                         = "/v1/stats"
 	apiWebPushPath                                       = "/v1/webpush"
+	apiFirebaseDevicesPath                               = "/v1/firebase/devices"
 	apiTiersPath                                         = "/v1/tiers"
 	apiUsersPath                                         = "/v1/users"
 	apiUsersAccessPath                                   = "/v1/users/access"
@@ -344,6 +346,7 @@ func New(conf *Config) (*Server, error) {
 		}
 	}
 	var firebaseClient *firebaseClient
+	var firebaseAuther user.Auther
 	if conf.FirebaseKeyFile != "" {
 		sender, err := newFirebaseSender(conf.FirebaseKeyFile)
 		if err != nil {
@@ -351,11 +354,10 @@ func New(conf *Config) (*Server, error) {
 		}
 		// This awkward logic is required because Go is weird about nil types and interfaces.
 		// See issue #641, and https://go.dev/play/p/uur1flrv1t3 for an example
-		var auther user.Auther
 		if userManager != nil {
-			auther = userManager
+			firebaseAuther = userManager
 		}
-		firebaseClient = newFirebaseClient(sender, auther, newFirebaseLimiterFromConfig(conf))
+		firebaseClient = newFirebaseClient(sender, firebaseAuther, newFirebaseLimiterFromConfig(conf))
 	}
 	s.userManager = userManager
 	s.limiter = limit.New(&limit.Config{
@@ -365,6 +367,7 @@ func New(conf *Config) (*Server, error) {
 	s.visitors = newVisitorEnv(conf, s.limiter, messageCache, userManager)
 	s.topicService = tp.New(createTopicStore(pool, userDB))
 	s.firebaseClient = firebaseClient
+	s.firebaseDevices = newFirebaseDeviceDeliveryFromConfig(conf, firebaseClient, firebaseAuther)
 	if pool != nil {
 		metrics.SetDBPoolsFunc(s.dbPoolStats)
 	}
@@ -875,6 +878,10 @@ func (s *Server) handleInternal(w http.ResponseWriter, r *http.Request, v *visit
 		return s.ensureWebPushEnabled(s.limitRequests(s.handleWebPushUpdate))(w, r, v)
 	} else if r.Method == http.MethodDelete && apiWebPushPath == r.URL.Path {
 		return s.ensureWebPushEnabled(s.limitRequests(s.handleWebPushDelete))(w, r, v)
+	} else if (r.Method == http.MethodPut || r.Method == http.MethodPost) && apiFirebaseDevicesPath == r.URL.Path {
+		return s.ensureFirebaseDevicesEnabled(s.limitRequests(s.handleFirebaseDeviceRegister))(w, r, v)
+	} else if r.Method == http.MethodDelete && apiFirebaseDevicesPath == r.URL.Path {
+		return s.ensureFirebaseDevicesEnabled(s.limitRequests(s.handleFirebaseDeviceDelete))(w, r, v)
 	} else if r.Method == http.MethodGet && r.URL.Path == apiStatsPath {
 		return s.handleStats(w, r, v)
 	} else if r.Method == http.MethodGet && r.URL.Path == apiAccountBillingTiersPath {
@@ -1087,6 +1094,9 @@ func (s *Server) dispatch(v *visitor, t *topic, m *model.Message, opts dispatchO
 	// Fire the requested side-effect targets
 	if s.firebaseClient != nil && opts.firebase {
 		go s.sendToFirebase(v, m)
+	}
+	if s.firebaseDevices != nil && opts.firebase {
+		go s.publishToFirebaseDevices(v, m)
 	}
 	if s.mailer != nil && opts.email != "" {
 		go s.sendEmail(v, m, opts.email)

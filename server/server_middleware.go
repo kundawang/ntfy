@@ -104,6 +104,18 @@ func (s *Server) ensureWebPushEnabled(next handleFunc) handleFunc {
 	}
 }
 
+// ensureFirebaseDevicesEnabled gates the optional per-token FCM device API. The delivery slice
+// is wired only when experimental-firebase-devices is set together with a Firebase key file;
+// otherwise the routes behave as if they did not exist (404), like the web push API.
+func (s *Server) ensureFirebaseDevicesEnabled(next handleFunc) handleFunc {
+	return func(w http.ResponseWriter, r *http.Request, v *visitor) error {
+		if s.firebaseDevices == nil {
+			return errHTTPNotFound
+		}
+		return next(w, r, v)
+	}
+}
+
 func (s *Server) ensureUserManager(next handleFunc) handleFunc {
 	return func(w http.ResponseWriter, r *http.Request, v *visitor) error {
 		if s.userManager == nil {

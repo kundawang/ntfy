@@ -56,6 +56,18 @@
 #
 # experimental-firebase-limit: "visitor-burst=5,visitor-refill=1m,topic-burst=10,topic-refill=6m"
 
+# Opt-in per-device FCM delivery as a replacement for topic fan-out (which hits FCM's project-level
+# fanout limit at peak). Newer clients register their FCM token together with their COMPLETE
+# subscription set at PUT /v1/firebase/devices (idempotent full-set report); on publish the server
+# sends directly to each subscribed, valid token with bounded concurrency, honors 429 Retry-After,
+# and purges invalid tokens. Subscription revocation (a re-report without the topic, or an ACL
+# change) stops protected content from being pushed; unauthorized topics are downgraded to poll
+# requests. Clients that never register keep using the FCM topic path above. This is experimental
+# and requires "firebase-key-file".
+#
+# experimental-firebase-devices: false
+# experimental-firebase-device-concurrency: 8
+
 # If "database-url" is set, ntfy will use PostgreSQL for all database-backed stores (message cache,
 # user manager, and web push subscriptions) instead of SQLite. When set, the "cache-file",
 # "auth-file", and "web-push-file" options must not be set.
