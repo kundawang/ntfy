@@ -34,7 +34,13 @@ func (s *Server) maybeAuthenticate(r *http.Request) (*http.Request, *visitor, er
 	header, err := readAuthHeader(r)
 	if err != nil {
 		return r, vip, err
-	} else if !supportedAuthHeader(header) {
+	}
+	if !supportedAuthHeader(header) {
+		// No API credentials on the request: fall back to a cookie-backed web session, if present.
+		// This path never reads an Authorization header and never accepts a token in a URL.
+		if sessionID := readSessionCookie(r); sessionID != "" {
+			return s.authenticateWebSession(r, vip, sessionID)
+		}
 		return r, vip, nil
 	}
 	// If we're trying to auth, check the rate limiter first
@@ -49,6 +55,34 @@ func (s *Server) maybeAuthenticate(r *http.Request) (*http.Request, *visitor, er
 	}
 	// Authentication with user was successful
 	return r, s.visitor(ip, u), nil
+}
+
+// authenticateWebSession resolves a cookie-backed browser session to its visitor. A session has no
+// authority of its own: the manager re-validates the bound API token on every call, so a revoked
+// or expired token fails here on the next request, and no permission is ever granted beyond the
+// token's own.
+//
+// On failure this does NOT short-circuit the request with a 401. Instead it returns an anonymous
+// visitor and routing continues. Protected endpoints behind ensureUser then reject with the same
+// uniform errHTTPUnauthorized as any other unauthenticated caller, while unguarded endpoints
+// (notably DELETE /v1/account/session, the idempotent logout) still run and can clear the dead
+// cookie. Either way the external result is indistinguishable from any other auth failure.
+func (s *Server) authenticateWebSession(r *http.Request, vip *visitor, sessionID string) (*http.Request, *visitor, error) {
+	if d := vip.AuthAllowed(); !d.OK {
+		return r, vip, errHTTPTooManyRequestsLimitAuthFailure.WithLimitDecision(d)
+	}
+	u, _, err := s.userManager.AuthenticateWebSession(sessionID)
+	if err != nil {
+		vip.AuthFailed()
+		logr(r).Err(err).Debug("Web session authentication failed")
+		// Continue as an anonymous visitor rather than failing the whole request. Protected routes
+		// behind ensureUser then produce the uniform 401, while the idempotent logout endpoint still
+		// runs and clears the dead cookie.
+		return r, vip, nil
+	}
+	v := s.visitor(extractIPAddress(r, s.config.BehindProxy, s.config.ProxyForwardedHeader, s.config.ProxyTrustedPrefixes), u)
+	v.webSession = true
+	return r, v, nil
 }
 
 // authenticate a user based on basic auth username/password (Authorization: Basic ...), or token auth (Authorization: Bearer ...).

@@ -103,6 +103,17 @@ const (
 			FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
 		);
 		CREATE INDEX idx_magic_link_user_kind ON user_magic_link (user_id, kind);
+		CREATE TABLE IF NOT EXISTS user_web_session (
+			id TEXT NOT NULL PRIMARY KEY,
+			token TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			created INT NOT NULL,
+			last_access INT NOT NULL,
+			expires INT NOT NULL,
+			FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
+		);
+		CREATE UNIQUE INDEX idx_user_web_session_token ON user_web_session (token);
+		CREATE INDEX idx_user_web_session_user ON user_web_session (user_id);
 		INSERT INTO user (id, user, pass, role, sync_topic, provisioned, created)
 		VALUES ('` + everyoneID + `', '*', '', 'anonymous', '', false, UNIXEPOCH())
 		ON CONFLICT (id) DO NOTHING;
@@ -403,6 +414,23 @@ const (
 
 	// 10 -> 11: The topic table
 	sqliteMigrate10To11UpdateQueries = sqliteCreateTopicTableQuery
+
+	// 11 -> 12: Cookie-backed browser sessions. Each session is bound to an existing API token;
+	// the raw token is stored server-side only, while the browser holds just the opaque session
+	// ID in an HttpOnly cookie.
+	sqliteMigrate11To12UpdateQueries = `
+		CREATE TABLE IF NOT EXISTS user_web_session (
+			id TEXT NOT NULL PRIMARY KEY,
+			token TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			created INT NOT NULL,
+			last_access INT NOT NULL,
+			expires INT NOT NULL,
+			FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_user_web_session_token ON user_web_session (token);
+		CREATE INDEX IF NOT EXISTS idx_user_web_session_user ON user_web_session (user_id);
+	`
 )
 
 var (
@@ -421,6 +449,7 @@ var (
 		{From: 8, To: 9}:   schema.Query(sqliteMigrate8To9UpdateQueries),
 		{From: 9, To: 10}:  schema.Query(sqliteMigrate9To10UpdateQueries),
 		{From: 10, To: 11}: schema.Query(sqliteMigrate10To11UpdateQueries),
+		{From: 11, To: 12}: schema.Query(sqliteMigrate11To12UpdateQueries),
 	}
 )
 

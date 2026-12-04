@@ -72,6 +72,20 @@ type TokenUpdate struct {
 	LastOrigin netip.Addr
 }
 
+// WebSession is a server-side, cookie-backed browser session. It never grants any rights of its
+// own: every request re-authenticates the underlying API token (AuthenticateToken), so the
+// session can neither expand the token's permissions nor outlive its expiry, and revoking the
+// token invalidates the session on the next request. The raw API token is stored here (and only
+// here); the browser only ever holds the random, opaque WebSession.ID in an HttpOnly cookie.
+type WebSession struct {
+	ID         string // Random opaque session ID; the only value sent to the browser
+	Token      string // Raw API token the session was established with; never leaves the server
+	UserID     string
+	Created    time.Time
+	LastAccess time.Time
+	Expires    time.Time // Upper bound on the session's lifetime, capped by the token's expiry
+}
+
 // MagicLinkKind discriminates the two link-token flows stored in the user_magic_link table.
 type MagicLinkKind string
 
@@ -348,6 +362,7 @@ var (
 	ErrEmailExists            = errors.New("email already exists")
 	ErrEmailPrimaryElsewhere  = errors.New("email is the primary email on another account")
 	ErrMagicLinkNotFound      = errors.New("magic link not found")
+	ErrWebSessionNotFound     = errors.New("web session not found")
 	ErrProvisionedUserChange  = errors.New("cannot change or delete provisioned user")
 	ErrProvisionedTokenChange = errors.New("cannot change or delete provisioned token")
 )
@@ -442,4 +457,13 @@ type queries struct {
 
 	// Billing queries
 	updateBilling string
+
+	// Web session queries (cookie-backed browser sessions bound to an API token)
+	upsertWebSession         string
+	selectWebSession         string
+	updateWebSessionAccess   string
+	deleteWebSession         string
+	deleteWebSessionsByUser  string
+	deleteExpiredWebSessions string
+	countWebSessionsForUser  string
 }

@@ -134,6 +134,7 @@ var (
 	apiAccountPath                                       = "/v1/account"
 	apiAccountLoginPath                                  = "/v1/account/login"
 	apiAccountTokenPath                                  = "/v1/account/token"
+	apiAccountSessionPath                                = "/v1/account/session"
 	apiAccountPasswordPath                               = "/v1/account/password"
 	apiAccountSettingsPath                               = "/v1/account/settings"
 	apiAccountSubscriptionPath                           = "/v1/account/subscription"
@@ -820,13 +821,21 @@ func (s *Server) handleInternal(w http.ResponseWriter, r *http.Request, v *visit
 	} else if r.Method == http.MethodPost && r.URL.Path == apiAccountPasswordPath {
 		return s.ensureUser(s.handleAccountPasswordChange)(w, r, v)
 	} else if r.Method == http.MethodPost && r.URL.Path == apiAccountLoginPath {
-		return s.ensureUser(s.withAccountSync(s.handleAccountLogin))(w, r, v)
+		return s.ensureNotWebSession(s.ensureUser(s.withAccountSync(s.handleAccountLogin)))(w, r, v)
+	} else if (r.Method == http.MethodPost || r.Method == http.MethodDelete) && r.URL.Path == apiAccountSessionPath {
+		// Cookie-backed web sessions: established from an existing token, torn down on logout.
+		// POST requires a valid token (ensureUser); DELETE is intentionally unguarded so logout
+		// always succeeds and clears the cookie, even when the session already expired.
+		if r.Method == http.MethodPost {
+			return s.ensureUserManager(s.ensureUser(s.handleAccountSessionCreate))(w, r, v)
+		}
+		return s.ensureUserManager(s.handleAccountSessionDelete)(w, r, v)
 	} else if r.Method == http.MethodPost && r.URL.Path == apiAccountTokenPath {
-		return s.ensureUser(s.withAccountSync(s.handleAccountTokenCreate))(w, r, v)
+		return s.ensureNotWebSession(s.ensureUser(s.withAccountSync(s.handleAccountTokenCreate)))(w, r, v)
 	} else if r.Method == http.MethodPatch && r.URL.Path == apiAccountTokenPath {
-		return s.ensureUser(s.withAccountSync(s.handleAccountTokenUpdate))(w, r, v)
+		return s.ensureNotWebSession(s.ensureUser(s.withAccountSync(s.handleAccountTokenUpdate)))(w, r, v)
 	} else if r.Method == http.MethodDelete && r.URL.Path == apiAccountTokenPath {
-		return s.ensureUser(s.withAccountSync(s.handleAccountTokenDelete))(w, r, v)
+		return s.ensureNotWebSession(s.ensureUser(s.withAccountSync(s.handleAccountTokenDelete)))(w, r, v)
 	} else if r.Method == http.MethodPatch && r.URL.Path == apiAccountSettingsPath {
 		return s.ensureUser(s.withAccountSync(s.handleAccountSettingsChange))(w, r, v)
 	} else if r.Method == http.MethodPost && r.URL.Path == apiAccountSubscriptionPath {

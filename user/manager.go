@@ -60,6 +60,7 @@ type Manager struct {
 	accessCache *accessCache            // In-memory snapshot of user_access; reloaded by accessWritten after every ACL mutation
 	quit        chan struct{}           // Closed by Close() to signal background goroutines to stop
 	mu          sync.Mutex
+	now         func() time.Time // Clock; overridable in tests to freeze time
 }
 
 var _ Auther = (*Manager)(nil)
@@ -83,6 +84,7 @@ func newManager(d *db.DB, queries queries, config *Config) (*Manager, error) {
 		tokenQueue: make(map[string]*TokenUpdate),
 		quit:       make(chan struct{}),
 		queries:    queries,
+		now:        time.Now,
 	}
 	if err := manager.maybeProvisionUsersAccessAndTokens(); err != nil {
 		return nil, err
@@ -249,6 +251,9 @@ func (a *Manager) MarkUserRemoved(user *User) error {
 			return err
 		}
 		if _, err := tx.Exec(a.queries.deleteAllToken, user.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(a.queries.deleteWebSessionsByUser, user.ID); err != nil {
 			return err
 		}
 		deletedTime := time.Now().Add(userHardDeleteAfterDuration).Unix()
@@ -487,7 +492,7 @@ func (a *Manager) userByNameOrEmail(identifier string) (*User, error) {
 
 // userByToken returns the user with the given token if it exists and is not expired, or ErrUserNotFound otherwise
 func (a *Manager) userByToken(token string) (*User, error) {
-	rows, err := a.db.Query(a.queries.selectUserByToken, token, time.Now().Unix())
+	rows, err := a.db.Query(a.queries.selectUserByToken, token, a.now().Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -1053,7 +1058,7 @@ func (a *Manager) resetTopicAccessTx(tx *sql.Tx, username, topicPattern string) 
 // given user, if there are too many of them.
 func (a *Manager) CreateToken(userID, label string, expires time.Time, origin netip.Addr, provisioned bool) (*Token, error) {
 	return db.QueryTx(a.db, func(tx *sql.Tx) (*Token, error) {
-		return a.createTokenTx(tx, userID, GenerateToken(), label, time.Now(), origin, expires, tokenMaxCount, provisioned)
+		return a.createTokenTx(tx, userID, GenerateToken(), label, a.now(), origin, expires, tokenMaxCount, provisioned)
 	})
 }
 
@@ -1187,7 +1192,7 @@ func (a *Manager) allProvisionedTokens() ([]*Token, error) {
 
 // RemoveExpiredTokens deletes all expired tokens from the database
 func (a *Manager) RemoveExpiredTokens() error {
-	if _, err := a.db.Exec(a.queries.deleteExpiredTokens, time.Now().Unix()); err != nil {
+	if _, err := a.db.Exec(a.queries.deleteExpiredTokens, a.now().Unix()); err != nil {
 		return err
 	}
 	return nil

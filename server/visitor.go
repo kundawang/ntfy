@@ -28,11 +28,12 @@ const (
 // same IP cannot see each other's user (#1051). The counting happens in the limit service, keyed by
 // key, so two visitors with the same key share one set of buckets and counts.
 type visitor struct {
-	env    *visitorEnv
-	key    string      // The limiter key: "ip:<prefix>" or "user:<id>", see vis.Key
-	ip     netip.Addr  // Visitor IP address
-	user   *user.User  // Only set if authenticated user, otherwise nil
-	limits *vis.Limits // Resolved from the config or the user's tier
+	env        *visitorEnv
+	key        string      // The limiter key: "ip:<prefix>" or "user:<id>", see vis.Key
+	ip         netip.Addr  // Visitor IP address
+	user       *user.User  // Only set if authenticated user, otherwise nil
+	limits     *vis.Limits // Resolved from the config or the user's tier
+	webSession bool        // True when authenticated via a cookie-backed web session (never via an Authorization header)
 }
 
 // visitorEnv is what every visitor of a server shares; it is built once, so building a visitor per
@@ -285,6 +286,13 @@ func (v *visitor) Stats() *visitorUsage {
 // User returns the visitor user, or nil if there is none
 func (v *visitor) User() *user.User {
 	return v.user // May be nil
+}
+
+// WebSession returns true if this visitor authenticated through a cookie-backed web session
+// rather than an Authorization header. Such visitors are restricted from token/session
+// management endpoints so a browser session can never expand the underlying token's rights.
+func (v *visitor) WebSession() bool {
+	return v.webSession
 }
 
 // IP returns the visitor IP address

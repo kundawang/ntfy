@@ -102,6 +102,12 @@ func renderHTTPRequest(r *http.Request) string {
 	lines := fmt.Sprintf("%s %s %s\n", r.Method, r.URL.RequestURI(), r.Proto)
 	for key, values := range r.Header {
 		for _, value := range values {
+			// Cookies carry bearer secrets (the HttpOnly session ID); never write them to a log,
+			// even at trace level. Record only that a cookie was present.
+			if strings.EqualFold(key, "Cookie") {
+				lines += fmt.Sprintf("%s: [redacted %d cookie(s)]\n", key, countCookies(value))
+				continue
+			}
 			lines += fmt.Sprintf("%s: %s\n", key, value)
 		}
 	}
@@ -124,4 +130,14 @@ func renderHTTPRequest(r *http.Request) string {
 	}
 	r.Body = body // Important: Reset body, so it can be re-read
 	return strings.TrimSpace(lines)
+}
+
+// countCookies reports how many cookies a raw Cookie header value carries. It only counts
+// separators for logging; it never parses or returns the cookie contents.
+func countCookies(rawCookieHeader string) int {
+	rawCookieHeader = strings.TrimSpace(rawCookieHeader)
+	if rawCookieHeader == "" {
+		return 0
+	}
+	return strings.Count(rawCookieHeader, ";") + 1
 }

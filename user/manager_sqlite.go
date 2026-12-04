@@ -189,6 +189,19 @@ const (
 		)
 	`
 
+	// Web session queries
+	sqliteUpsertWebSessionQuery = `
+		INSERT INTO user_web_session (id, token, user_id, created, last_access, expires)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (token) DO UPDATE SET id = excluded.id, user_id = excluded.user_id, created = excluded.created, last_access = excluded.last_access, expires = excluded.expires
+	`
+	sqliteSelectWebSessionQuery         = `SELECT id, token, user_id, created, last_access, expires FROM user_web_session WHERE id = ?`
+	sqliteUpdateWebSessionAccessQuery   = `UPDATE user_web_session SET last_access = ? WHERE id = ?`
+	sqliteDeleteWebSessionQuery         = `DELETE FROM user_web_session WHERE id = ?`
+	sqliteDeleteWebSessionsByUserQuery  = `DELETE FROM user_web_session WHERE user_id = ?`
+	sqliteDeleteExpiredWebSessionsQuery = `DELETE FROM user_web_session WHERE expires < ?`
+	sqliteCountWebSessionsForUserQuery  = `SELECT COUNT(*) FROM user_web_session WHERE user_id = ?`
+
 	// Tier queries
 	sqliteInsertTierQuery = `
 		INSERT INTO tier (id, code, name, messages_limit, messages_expiry_duration, emails_limit, calls_limit, reservations_limit, attachment_file_size_limit, attachment_total_size_limit, attachment_expiry_duration, attachment_bandwidth_limit, stripe_monthly_price_id, stripe_yearly_price_id)
@@ -301,6 +314,13 @@ var sqliteQueries = queries{
 	deleteAllToken:                 sqliteDeleteAllTokenQuery,
 	deleteExpiredTokens:            sqliteDeleteExpiredTokensQuery,
 	deleteExcessTokens:             sqliteDeleteExcessTokensQuery,
+	upsertWebSession:               sqliteUpsertWebSessionQuery,
+	selectWebSession:               sqliteSelectWebSessionQuery,
+	updateWebSessionAccess:         sqliteUpdateWebSessionAccessQuery,
+	deleteWebSession:               sqliteDeleteWebSessionQuery,
+	deleteWebSessionsByUser:        sqliteDeleteWebSessionsByUserQuery,
+	deleteExpiredWebSessions:       sqliteDeleteExpiredWebSessionsQuery,
+	countWebSessionsForUser:        sqliteCountWebSessionsForUserQuery,
 	insertTier:                     sqliteInsertTierQuery,
 	selectTiers:                    sqliteSelectTiersQuery,
 	selectTierByCode:               sqliteSelectTierByCodeQuery,

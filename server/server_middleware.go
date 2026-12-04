@@ -122,6 +122,21 @@ func (s *Server) ensureUser(next handleFunc) handleFunc {
 	})
 }
 
+// ensureNotWebSession guards endpoints that mint, change, or delete API tokens (and the password
+// login that mints one). A cookie-backed web session is bound to an existing token and must not be
+// able to create fresh tokens, extend or relabel its own token, or delete other tokens -- otherwise
+// the session could expand the underlying token's permissions or outlive its expiry. The response
+// is the same generic 401 as any other authentication failure, so it reveals nothing about the
+// caller. Direct API-token and password clients are unaffected.
+func (s *Server) ensureNotWebSession(next handleFunc) handleFunc {
+	return func(w http.ResponseWriter, r *http.Request, v *visitor) error {
+		if v.WebSession() {
+			return errHTTPUnauthorized
+		}
+		return next(w, r, v)
+	}
+}
+
 func (s *Server) ensureAdmin(next handleFunc) handleFunc {
 	return s.ensureUserManager(func(w http.ResponseWriter, r *http.Request, v *visitor) error {
 		if !v.User().IsAdmin() {

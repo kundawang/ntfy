@@ -89,6 +89,15 @@ const (
 			PRIMARY KEY (token_hash)
 		);
 		CREATE INDEX idx_magic_link_user_kind ON user_magic_link (user_id, kind);
+		CREATE TABLE IF NOT EXISTS user_web_session (
+			id TEXT NOT NULL PRIMARY KEY,
+			token TEXT NOT NULL UNIQUE,
+			user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+			created BIGINT NOT NULL,
+			last_access BIGINT NOT NULL,
+			expires BIGINT NOT NULL
+		);
+		CREATE INDEX idx_user_web_session_user ON user_web_session (user_id);
 		INSERT INTO "user" (id, user_name, pass, role, sync_topic, provisioned, created)
 		VALUES ('` + everyoneID + `', '*', '', 'anonymous', '', false, EXTRACT(EPOCH FROM NOW())::BIGINT)
 		ON CONFLICT (id) DO NOTHING;
@@ -162,6 +171,21 @@ const (
 
 	// 10 -> 11: The topic table
 	postgresMigrate10To11UpdateQueries = postgresCreateTopicTableQuery
+
+	// 11 -> 12: Cookie-backed browser sessions. Each session is bound to an existing API token;
+	// the raw token is stored server-side only, while the browser holds just the opaque session
+	// ID in an HttpOnly cookie.
+	postgresMigrate11To12UpdateQueries = `
+		CREATE TABLE IF NOT EXISTS user_web_session (
+			id TEXT NOT NULL PRIMARY KEY,
+			token TEXT NOT NULL UNIQUE,
+			user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+			created BIGINT NOT NULL,
+			last_access BIGINT NOT NULL,
+			expires BIGINT NOT NULL
+		);
+		CREATE INDEX idx_user_web_session_user ON user_web_session (user_id);
+	`
 )
 
 var (
@@ -175,5 +199,6 @@ var (
 		{From: 8, To: 9}:   schema.Nop, // 8 -> 9 repairs a SQLite-only foreign key defect; nothing to do on Postgres
 		{From: 9, To: 10}:  schema.Query(postgresMigrate9To10UpdateQueries),
 		{From: 10, To: 11}: schema.Query(postgresMigrate10To11UpdateQueries),
+		{From: 11, To: 12}: schema.Query(postgresMigrate11To12UpdateQueries),
 	}
 )

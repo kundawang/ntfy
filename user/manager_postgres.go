@@ -190,6 +190,19 @@ const (
 		)
 	`
 
+	// Web session queries
+	postgresUpsertWebSessionQuery = `
+		INSERT INTO user_web_session (id, token, user_id, created, last_access, expires)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (token) DO UPDATE SET id = excluded.id, user_id = excluded.user_id, created = excluded.created, last_access = excluded.last_access, expires = excluded.expires
+	`
+	postgresSelectWebSessionQuery         = `SELECT id, token, user_id, created, last_access, expires FROM user_web_session WHERE id = $1`
+	postgresUpdateWebSessionAccessQuery   = `UPDATE user_web_session SET last_access = $1 WHERE id = $2`
+	postgresDeleteWebSessionQuery         = `DELETE FROM user_web_session WHERE id = $1`
+	postgresDeleteWebSessionsByUserQuery  = `DELETE FROM user_web_session WHERE user_id = $1`
+	postgresDeleteExpiredWebSessionsQuery = `DELETE FROM user_web_session WHERE expires < $1`
+	postgresCountWebSessionsForUserQuery  = `SELECT COUNT(*) FROM user_web_session WHERE user_id = $1`
+
 	// Tier queries
 	postgresInsertTierQuery = `
 		INSERT INTO tier (id, code, name, messages_limit, messages_expiry_duration, emails_limit, calls_limit, reservations_limit, attachment_file_size_limit, attachment_total_size_limit, attachment_expiry_duration, attachment_bandwidth_limit, stripe_monthly_price_id, stripe_yearly_price_id)
@@ -303,6 +316,13 @@ var postgresQueries = queries{
 	deleteAllToken:                 postgresDeleteAllTokenQuery,
 	deleteExpiredTokens:            postgresDeleteExpiredTokensQuery,
 	deleteExcessTokens:             postgresDeleteExcessTokensQuery,
+	upsertWebSession:               postgresUpsertWebSessionQuery,
+	selectWebSession:               postgresSelectWebSessionQuery,
+	updateWebSessionAccess:         postgresUpdateWebSessionAccessQuery,
+	deleteWebSession:               postgresDeleteWebSessionQuery,
+	deleteWebSessionsByUser:        postgresDeleteWebSessionsByUserQuery,
+	deleteExpiredWebSessions:       postgresDeleteExpiredWebSessionsQuery,
+	countWebSessionsForUser:        postgresCountWebSessionsForUserQuery,
 	insertTier:                     postgresInsertTierQuery,
 	selectTiers:                    postgresSelectTiersQuery,
 	selectTierByCode:               postgresSelectTierByCodeQuery,
