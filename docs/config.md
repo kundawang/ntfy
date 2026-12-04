@@ -1,7 +1,21 @@
 # Configuring the ntfy server
 The ntfy server can be configured in three ways: using a config file (typically at `/etc/ntfy/server.yml`, 
 see [server.yml](https://github.com/binwiederhier/ntfy/blob/main/server/server.yml)), via command line arguments 
-or using environment variables.
+or using environment variables. When several of them set the same option, the command line wins over the
+environment variable, which wins over the config file.
+
+## Unknown or misplaced config keys
+When the config file is loaded, its keys are checked against the known options. An unknown key (usually a
+typo) is reported with its file, line and column, plus a "did you mean" suggestion if it is close to a valid
+key, e.g. `server.yml:7:1: unknown config key "cache-duraton"; did you mean "cache-duration"?`. The same
+applies to a valid key that is nested below the top level of the file, where it would have no effect.
+
+Ordinary unknown keys are logged as warnings and startup continues with the default value. However, a typo
+of a **security-sensitive key** (such as `auth-default-access`, `auth-file`, `require-login` or
+`behind-proxy`) **prevents the server from starting**: silently falling back to the built-in default would
+be less secure than the configuration you actually wrote. For example, `auth-default-acess: deny-all` would
+otherwise be ignored and the server would come up with the default `read-write` permission, leaving all
+topics world-readable/writable.
 
 ## Quick start
 By default, simply running `ntfy serve` will start the server at port 80. No configuration needed. Batteries included 😀. 

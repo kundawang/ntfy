@@ -1,0 +1,12 @@
+# Fixture: a valid config. Canonical names, underscore aliases and short options are all
+# legal and must not produce any warning or error.
+# See TestConfigFixtureValidFileNoFalsePositivesAndFinalPermission in config_validate_test.go.
+listen-http: ":8080"
+listen_https: ":10443"
+auth-file: /var/lib/ntfy/auth.db
+auth-default-access: deny-all
+cache_duration: 6h
+K: /etc/ntfy/key.pem
+disallowed-topics:
+  - docs
+  - stats

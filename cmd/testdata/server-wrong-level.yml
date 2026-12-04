@@ -1,0 +1,8 @@
+# Fixture: "auth-default-access" is a valid key, but it is nested under "advanced" instead
+# of being a top-level key, so it would have no effect. This must be diagnosed, and because
+# the key is security-sensitive, loading this file must fail.
+# See TestConfigFixtureWrongLevelKeyBlocksStartup in config_validate_test.go.
+listen-http: ":8080"
+auth-file: /var/lib/ntfy/auth.db
+advanced:
+  auth-default-access: deny-all

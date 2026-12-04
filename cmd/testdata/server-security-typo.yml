@@ -1,0 +1,8 @@
+# Fixture: typo of a security-sensitive key. "auth-default-acess" is a misspelling of
+# "auth-default-access"; loading this file must fail, because silently ignoring the typo
+# would revert the default permission to read-write for everyone.
+# See TestConfigFixtureSecurityTypoBlocksStartup in config_validate_test.go.
+listen-http: ":8080"
+auth-file: /var/lib/ntfy/auth.db
+auth-default-acess: deny-all
+cache-duration: 6h
