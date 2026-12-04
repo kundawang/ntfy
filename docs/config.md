@@ -919,6 +919,51 @@ In this example, the `auth-users` section defines two users, `phil` and `backup-
 defines access tokens for these users. `phil` has a token `tk_3gd7d2yftt4b8ixyfe9mnmro88o76`, while `backup-service`
 has a token `tk_f099we8uzj7xi5qshzajwp6jffvkz` with the label "Backup script".
 
+### OpenID Connect (OIDC) login
+In addition to local username/password login, ntfy can delegate authentication to an external OpenID Connect
+identity provider (such as Keycloak, Authentik, Authelia or Microsoft Entra ID) using the authorization-code flow.
+Local login and topic ACLs keep working unchanged: OIDC is an additional way in, not a replacement.
+
+How a login is resolved:
+
+1. The browser is redirected to the identity provider and returns with an authorization code.
+2. The server exchanges the code (proving PKCE possession) and verifies the ID token's signature against the
+   provider's JWKS, plus its issuer, audience (`client-id`), expiry and the per-login `nonce`.
+3. The verified **(issuer, subject)** pair is bound to exactly one local account. The `email` claim is stored for
+   diagnostics but is **never** used to look up an account, so two identities that share an email address but have
+   different subjects always resolve to separate accounts and can never access each other's data.
+4. On a first login a local account is created automatically, but only when [`enable-signup`](#account-sign-up) is
+   enabled. When signup is disabled, only identities already bound to a local account may log in.
+5. On success the server mints an ordinary ntfy access token. Logout, token expiry and every API/topic permission
+   check behave exactly as they do after a password login.
+
+Security properties:
+
+- Discovery is performed at startup from `auth-oidc-issuer`; the discovery document's issuer must match it exactly,
+  and every ID token must carry the same issuer. A bogus or unreachable discovery endpoint prevents the server
+  from starting.
+- Each login uses a random single-use `state` (CSRF) token, a random `nonce`, and PKCE (S256). The state row expires
+  after `auth-oidc-state-expiry` and is consumed on the first callback, so replays, double redirects and expired
+  callbacks all fail without ever touching the identity provider a second time.
+- If the provider is unreachable or returns an invalid token, the login fails with a uniform error; the failed
+  attempt never creates an account or reuses a different one.
+
+Configuration requires an auth database (`auth-file` or `database-url`) and an absolute redirect URL registered with
+the provider, pointing to `<base-url>/v1/account/oidc/callback`:
+
+```yaml
+auth-oidc: true
+auth-oidc-issuer: "https://login.example.com/realms/company"
+auth-oidc-client-id: "ntfy"
+auth-oidc-client-secret: "change-me"
+auth-oidc-redirect-url: "https://ntfy.example.com/v1/account/oidc/callback"
+enable-signup: true # optional: allow first logins to provision local accounts
+```
+
+The endpoints are `POST /v1/account/oidc/start` (returns the provider authorization URL) and
+`GET /v1/account/oidc/callback` (the browser return point). The public `/v1/config` response exposes
+`enable_oidc` and `oidc_issuer` so the web app can show an OIDC login button.
+
 ### Admin socket
 !!! warning
     The admin socket is **experimental**. Options and behavior may still change between releases. The `ntfy user`,

@@ -66,6 +66,14 @@ var flagsServe = append(
 	altsrc.NewStringSliceFlag(&cli.StringSliceFlag{Name: "auth-access", Aliases: []string{"auth_access"}, EnvVars: []string{"NTFY_AUTH_ACCESS"}, Usage: "pre-provisioned declarative access control entries"}),
 	altsrc.NewStringSliceFlag(&cli.StringSliceFlag{Name: "auth-tokens", Aliases: []string{"auth_tokens"}, EnvVars: []string{"NTFY_AUTH_TOKENS"}, Usage: "pre-provisioned declarative access tokens"}),
 	altsrc.NewBoolFlag(&cli.BoolFlag{Name: "auth-access-cache", Aliases: []string{"auth_access_cache"}, EnvVars: []string{"NTFY_AUTH_ACCESS_CACHE"}, Value: user.DefaultAccessCacheEnabled, Usage: "enables the in-memory ACL cache (high-volume servers only)"}),
+	altsrc.NewBoolFlag(&cli.BoolFlag{Name: "auth-oidc", Aliases: []string{"auth_oidc"}, EnvVars: []string{"NTFY_AUTH_OIDC"}, Value: false, Usage: "enable OpenID Connect authorization-code login (requires auth-file or database-url)"}),
+	altsrc.NewStringFlag(&cli.StringFlag{Name: "auth-oidc-issuer", Aliases: []string{"auth_oidc_issuer"}, EnvVars: []string{"NTFY_AUTH_OIDC_ISSUER"}, Usage: "OIDC issuer URL, e.g. https://login.example.com/realms/company"}),
+	altsrc.NewStringFlag(&cli.StringFlag{Name: "auth-oidc-client-id", Aliases: []string{"auth_oidc_client_id"}, EnvVars: []string{"NTFY_AUTH_OIDC_CLIENT_ID"}, Usage: "OIDC OAuth2 client ID"}),
+	altsrc.NewStringFlag(&cli.StringFlag{Name: "auth-oidc-client-secret", Aliases: []string{"auth_oidc_client_secret"}, EnvVars: []string{"NTFY_AUTH_OIDC_CLIENT_SECRET"}, Usage: "OIDC OAuth2 client secret"}),
+	altsrc.NewStringFlag(&cli.StringFlag{Name: "auth-oidc-redirect-url", Aliases: []string{"auth_oidc_redirect_url"}, EnvVars: []string{"NTFY_AUTH_OIDC_REDIRECT_URL"}, Usage: "absolute OIDC callback URL, e.g. https://ntfy.example.com/v1/account/oidc/callback"}),
+	altsrc.NewStringSliceFlag(&cli.StringSliceFlag{Name: "auth-oidc-scopes", Aliases: []string{"auth_oidc_scopes"}, EnvVars: []string{"NTFY_AUTH_OIDC_SCOPES"}, Usage: "extra OIDC scopes in addition to openid, profile and email"}),
+	altsrc.NewStringFlag(&cli.StringFlag{Name: "auth-oidc-state-expiry", Aliases: []string{"auth_oidc_state_expiry"}, EnvVars: []string{"NTFY_AUTH_OIDC_STATE_EXPIRY"}, Value: util.FormatDuration(user.DefaultOIDCLoginStateExpiry), Usage: "how long an OIDC authorization-code login state remains valid"}),
+	altsrc.NewStringFlag(&cli.StringFlag{Name: "auth-oidc-http-timeout", Aliases: []string{"auth_oidc_http_timeout"}, EnvVars: []string{"NTFY_AUTH_OIDC_HTTP_TIMEOUT"}, Value: "15s", Usage: "timeout for OIDC discovery, JWKS and token-exchange HTTP requests"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "attachment-cache-dir", Aliases: []string{"attachment_cache_dir"}, EnvVars: []string{"NTFY_ATTACHMENT_CACHE_DIR"}, Usage: "cache directory for attached files, or S3 URL (s3://ACCESS_KEY:SECRET_KEY@BUCKET[/PREFIX]?region=REGION[&endpoint=ENDPOINT])"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "attachment-total-size-limit", Aliases: []string{"attachment_total_size_limit", "A"}, EnvVars: []string{"NTFY_ATTACHMENT_TOTAL_SIZE_LIMIT"}, Value: util.FormatSize(server.DefaultAttachmentTotalSizeLimit), Usage: "limit of the on-disk attachment cache"}),
 	altsrc.NewStringFlag(&cli.StringFlag{Name: "attachment-file-size-limit", Aliases: []string{"attachment_file_size_limit", "Y"}, EnvVars: []string{"NTFY_ATTACHMENT_FILE_SIZE_LIMIT"}, Value: util.FormatSize(server.DefaultAttachmentFileSizeLimit), Usage: "per-file attachment size limit (e.g. 300k, 2M, 100M)"}),
@@ -197,6 +205,14 @@ func execServe(c *cli.Context) error {
 	authAccessRaw := c.StringSlice("auth-access")
 	authTokensRaw := c.StringSlice("auth-tokens")
 	authAccessCacheEnabled := c.Bool("auth-access-cache")
+	oidcEnabled := c.Bool("auth-oidc")
+	oidcIssuer := c.String("auth-oidc-issuer")
+	oidcClientID := c.String("auth-oidc-client-id")
+	oidcClientSecret := c.String("auth-oidc-client-secret")
+	oidcRedirectURL := c.String("auth-oidc-redirect-url")
+	oidcScopes := c.StringSlice("auth-oidc-scopes")
+	oidcStateExpiryStr := c.String("auth-oidc-state-expiry")
+	oidcHTTPTimeoutStr := c.String("auth-oidc-http-timeout")
 	attachmentCacheDir := c.String("attachment-cache-dir")
 	attachmentTotalSizeLimitStr := c.String("attachment-total-size-limit")
 	attachmentFileSizeLimitStr := c.String("attachment-file-size-limit")
@@ -325,6 +341,14 @@ func execServe(c *cli.Context) error {
 	if err != nil {
 		return fmt.Errorf("invalid ban window: %s", banWindowStr)
 	}
+	oidcStateExpiry, err := util.ParseDuration(oidcStateExpiryStr)
+	if err != nil {
+		return fmt.Errorf("invalid auth-oidc-state-expiry: %s", oidcStateExpiryStr)
+	}
+	oidcHTTPTimeout, err := util.ParseDuration(oidcHTTPTimeoutStr)
+	if err != nil {
+		return fmt.Errorf("invalid auth-oidc-http-timeout: %s", oidcHTTPTimeoutStr)
+	}
 
 	// Parse abuse ban-feed weights ("KEY:WEIGHT" list, "*" fallback)
 	banWeights, err := ban.ParseWeights(banWeightsRaw)
@@ -417,8 +441,25 @@ func execServe(c *cli.Context) error {
 		return errors.New("if upstream-base-url is set, base-url must also be set")
 	} else if upstreamBaseURL != "" && baseURL != "" && baseURL == upstreamBaseURL {
 		return errors.New("base-url and upstream-base-url cannot be identical, you'll likely want to set upstream-base-url to https://ntfy.sh, see https://ntfy.sh/docs/config/#ios-instant-notifications")
-	} else if authFile == "" && databaseURL == "" && (enableSignup || enableLogin || requireLogin || enableReservations || stripeSecretKey != "") {
-		return errors.New("cannot set enable-signup, enable-login, require-login, enable-reserve-topics, or stripe-secret-key if auth-file or database-url is not set")
+	} else if authFile == "" && databaseURL == "" && (enableSignup || enableLogin || requireLogin || enableReservations || stripeSecretKey != "" || oidcEnabled) {
+		return errors.New("cannot set enable-signup, enable-login, require-login, enable-reserve-topics, auth-oidc, or stripe-secret-key if auth-file or database-url is not set")
+	} else if oidcEnabled && (oidcIssuer == "" || oidcClientID == "" || oidcClientSecret == "" || oidcRedirectURL == "") {
+		return errors.New("if auth-oidc is set, auth-oidc-issuer, auth-oidc-client-id, auth-oidc-client-secret and auth-oidc-redirect-url must also be set")
+	} else if oidcEnabled {
+		issuerURL, err := url.Parse(oidcIssuer)
+		if err != nil || (issuerURL.Scheme != "http" && issuerURL.Scheme != "https") || issuerURL.Host == "" {
+			return errors.New("if set, auth-oidc-issuer must be a valid http(s) URL, e.g. https://login.example.com/realms/company")
+		}
+		redirectURL, err := url.Parse(oidcRedirectURL)
+		if err != nil || (redirectURL.Scheme != "http" && redirectURL.Scheme != "https") || redirectURL.Host == "" {
+			return errors.New("if set, auth-oidc-redirect-url must be an absolute http(s) URL")
+		}
+		if oidcStateExpiry <= 0 {
+			return errors.New("auth-oidc-state-expiry must be greater than zero")
+		}
+		if oidcHTTPTimeout <= 0 {
+			return errors.New("auth-oidc-http-timeout must be greater than zero")
+		}
 	} else if enableSignup && !enableLogin {
 		return errors.New("cannot set enable-signup without also setting enable-login")
 	} else if requireLogin && !enableLogin {
@@ -561,6 +602,14 @@ func execServe(c *cli.Context) error {
 	conf.AuthAccess = authAccess
 	conf.AuthTokens = authTokens
 	conf.AuthAccessCacheEnabled = authAccessCacheEnabled
+	conf.OIDCEnabled = oidcEnabled
+	conf.OIDCIssuer = strings.TrimSuffix(oidcIssuer, "/")
+	conf.OIDCClientID = oidcClientID
+	conf.OIDCClientSecret = oidcClientSecret
+	conf.OIDCRedirectURL = oidcRedirectURL
+	conf.OIDCScopes = oidcScopes
+	conf.OIDCStateExpiry = oidcStateExpiry
+	conf.OIDCHTTPTimeout = oidcHTTPTimeout
 	conf.AttachmentCacheDir = attachmentCacheDir
 	conf.AttachmentTotalSizeLimit = attachmentTotalSizeLimit
 	conf.AttachmentFileSizeLimit = attachmentFileSizeLimit

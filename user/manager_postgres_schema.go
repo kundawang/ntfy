@@ -89,6 +89,24 @@ const (
 			PRIMARY KEY (token_hash)
 		);
 		CREATE INDEX idx_magic_link_user_kind ON user_magic_link (user_id, kind);
+		CREATE TABLE IF NOT EXISTS user_oidc_identity (
+			user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+			issuer TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			email TEXT NOT NULL DEFAULT '',
+			created BIGINT NOT NULL,
+			last_login BIGINT NOT NULL DEFAULT 0,
+			PRIMARY KEY (issuer, subject)
+		);
+		CREATE UNIQUE INDEX idx_user_oidc_identity_user ON user_oidc_identity (user_id, issuer);
+		CREATE TABLE IF NOT EXISTS oidc_login_state (
+			state TEXT NOT NULL PRIMARY KEY,
+			nonce TEXT NOT NULL,
+			code_verifier_hash TEXT NOT NULL DEFAULT '',
+			redirect_url TEXT NOT NULL DEFAULT '',
+			expires BIGINT NOT NULL,
+			created BIGINT NOT NULL
+		);
 		INSERT INTO "user" (id, user_name, pass, role, sync_topic, provisioned, created)
 		VALUES ('` + everyoneID + `', '*', '', 'anonymous', '', false, EXTRACT(EPOCH FROM NOW())::BIGINT)
 		ON CONFLICT (id) DO NOTHING;
@@ -162,6 +180,28 @@ const (
 
 	// 10 -> 11: The topic table
 	postgresMigrate10To11UpdateQueries = postgresCreateTopicTableQuery
+
+	// 11 -> 12: OIDC login (additive; see the SQLite migration for the table semantics)
+	postgresMigrate11To12UpdateQueries = `
+		CREATE TABLE IF NOT EXISTS user_oidc_identity (
+			user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+			issuer TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			email TEXT NOT NULL DEFAULT '',
+			created BIGINT NOT NULL,
+			last_login BIGINT NOT NULL DEFAULT 0,
+			PRIMARY KEY (issuer, subject)
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_user_oidc_identity_user ON user_oidc_identity (user_id, issuer);
+		CREATE TABLE IF NOT EXISTS oidc_login_state (
+			state TEXT NOT NULL PRIMARY KEY,
+			nonce TEXT NOT NULL,
+			code_verifier_hash TEXT NOT NULL DEFAULT '',
+			redirect_url TEXT NOT NULL DEFAULT '',
+			expires BIGINT NOT NULL,
+			created BIGINT NOT NULL
+		);
+	`
 )
 
 var (
@@ -175,5 +215,6 @@ var (
 		{From: 8, To: 9}:   schema.Nop, // 8 -> 9 repairs a SQLite-only foreign key defect; nothing to do on Postgres
 		{From: 9, To: 10}:  schema.Query(postgresMigrate9To10UpdateQueries),
 		{From: 10, To: 11}: schema.Query(postgresMigrate10To11UpdateQueries),
+		{From: 11, To: 12}: schema.Query(postgresMigrate11To12UpdateQueries),
 	}
 )

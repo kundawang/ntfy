@@ -43,6 +43,7 @@ import (
 	"heckel.io/ntfy/v2/metrics"
 	"heckel.io/ntfy/v2/model"
 	"heckel.io/ntfy/v2/payments"
+	"heckel.io/ntfy/v2/server/oidc"
 	tp "heckel.io/ntfy/v2/topic"
 	"heckel.io/ntfy/v2/twilio"
 	"heckel.io/ntfy/v2/user"
@@ -76,6 +77,7 @@ type Server struct {
 	messagesHistory   []int64                             // Last n values of the messages counter, used to determine rate
 	messagesFlushed   int64                               // Value of the messages counter at the last stats flush; the difference is written as a delta
 	userManager       *user.Manager                       // Might be nil!
+	oidcClient        oidc.Client                         // OIDC authorization-code login client; nil when OIDC is disabled
 	messageCache      *message.Cache                      // Database that stores the messages
 	webPush           *webpush.Store                      // Database that stores web push subscriptions
 	attachment        *attachment.Store                   // Attachment store (file system or S3)
@@ -133,6 +135,8 @@ var (
 	apiUsersPasswordResetPath                            = "/v1/users/password/reset"
 	apiAccountPath                                       = "/v1/account"
 	apiAccountLoginPath                                  = "/v1/account/login"
+	apiAccountOIDCStartPath                              = "/v1/account/oidc/start"
+	apiAccountOIDCCallbackPath                           = "/v1/account/oidc/callback"
 	apiAccountTokenPath                                  = "/v1/account/token"
 	apiAccountPasswordPath                               = "/v1/account/password"
 	apiAccountSettingsPath                               = "/v1/account/settings"
@@ -343,6 +347,31 @@ func New(conf *Config) (*Server, error) {
 			return nil, err
 		}
 	}
+	var oidcClient oidc.Client
+	if conf.OIDCEnabled {
+		if userManager == nil {
+			return nil, errors.New("oidc login requires an auth database: set auth-file or database-url")
+		}
+		oidcConfig := &oidc.Config{
+			Issuer:       conf.OIDCIssuer,
+			ClientID:     conf.OIDCClientID,
+			ClientSecret: conf.OIDCClientSecret,
+			RedirectURL:  conf.OIDCRedirectURL,
+			Scopes:       conf.OIDCScopes,
+			HTTPTimeout:  conf.OIDCHTTPTimeout,
+		}
+		if !oidcConfig.Enabled() {
+			return nil, errors.New("oidc login is enabled but issuer, client-id, client-secret or redirect-url is not set")
+		}
+		if conf.oidcClientOverride != nil {
+			oidcClient = conf.oidcClientOverride // Test seam: bypass discovery with an injected client
+		} else {
+			oidcClient, err = oidc.NewClient(context.Background(), oidcConfig)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	var firebaseClient *firebaseClient
 	if conf.FirebaseKeyFile != "" {
 		sender, err := newFirebaseSender(conf.FirebaseKeyFile)
@@ -358,6 +387,7 @@ func New(conf *Config) (*Server, error) {
 		firebaseClient = newFirebaseClient(sender, auther, newFirebaseLimiterFromConfig(conf))
 	}
 	s.userManager = userManager
+	s.oidcClient = oidcClient
 	s.limiter = limit.New(&limit.Config{
 		Store:       createUsageStore(pool, userDB),
 		TrackDeltas: conf.ClusterListen != "", // Drained by the cluster's bucket gossip
@@ -821,6 +851,10 @@ func (s *Server) handleInternal(w http.ResponseWriter, r *http.Request, v *visit
 		return s.ensureUser(s.handleAccountPasswordChange)(w, r, v)
 	} else if r.Method == http.MethodPost && r.URL.Path == apiAccountLoginPath {
 		return s.ensureUser(s.withAccountSync(s.handleAccountLogin))(w, r, v)
+	} else if r.Method == http.MethodPost && r.URL.Path == apiAccountOIDCStartPath {
+		return s.ensureUserManager(s.handleAccountOIDCStart)(w, r, v) // Unauthenticated: starts the external login
+	} else if r.Method == http.MethodGet && r.URL.Path == apiAccountOIDCCallbackPath {
+		return s.ensureUserManager(s.handleAccountOIDCCallback)(w, r, v) // Unauthenticated: browser return point
 	} else if r.Method == http.MethodPost && r.URL.Path == apiAccountTokenPath {
 		return s.ensureUser(s.withAccountSync(s.handleAccountTokenCreate))(w, r, v)
 	} else if r.Method == http.MethodPatch && r.URL.Path == apiAccountTokenPath {

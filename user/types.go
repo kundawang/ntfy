@@ -93,6 +93,41 @@ type MagicLink struct {
 	Created   int64
 }
 
+// OIDCIdentity binds a verified OpenID Connect identity (an issuer/subject pair) to exactly
+// one local user account. The (issuer, subject) pair is the primary key: the same email at a
+// different subject (or a different issuer) is a different identity and can never resolve to
+// the same binding, so a colliding email address can never be used to log into another account.
+type OIDCIdentity struct {
+	UserID    string
+	Issuer    string
+	Subject   string
+	Email     string // Last email claim seen on login; informational only, never used for lookup
+	Created   int64
+	LastLogin int64
+}
+
+// OIDCLoginState is a short-lived, single-use authorization-code flow state. The opaque state
+// token (a CSRF token) is stored as its SHA-256 hash and is the row's lookup key. The nonce must
+// match the nonce claim of the ID token in the callback, and the PKCE verifier hash authorizes
+// the code exchange. Hashing both means a database read cannot yield a working in-flight login.
+type OIDCLoginState struct {
+	StateHash        string
+	Nonce            string
+	CodeVerifierHash string
+	RedirectURL      string // Optional post-login redirect target, validated by the caller
+	Expires          int64
+	Created          int64
+}
+
+// OIDCLoginStateInput is the validated material persisted when an authorization-code login
+// starts. The caller (server layer) has already hashed the raw state token and PKCE verifier.
+type OIDCLoginStateInput struct {
+	StateHash        string
+	Nonce            string
+	CodeVerifierHash string
+	RedirectURL      string
+}
+
 // Prefs represents a user's configuration settings
 type Prefs struct {
 	Language      *string            `json:"language,omitempty"`
@@ -328,6 +363,7 @@ type Config struct {
 	AccessCacheChangedFunc       AccessCacheChangedFunc // Told about access entries a cache reload found added, changed or removed (to re-check live subscribers); may be nil
 	AccessWrittenFunc            AccessWrittenFunc      // Told after this process wrote access entries (to tell the other cluster nodes); may be nil
 	ExpiredMagicLinkReapInterval time.Duration          // Interval for sweeping expired email-verify/password-reset links
+	ExpiredOIDCStateReapInterval time.Duration          // Interval for sweeping expired OIDC authorization-code state rows
 }
 
 // Error constants used by the package
@@ -350,6 +386,9 @@ var (
 	ErrMagicLinkNotFound      = errors.New("magic link not found")
 	ErrProvisionedUserChange  = errors.New("cannot change or delete provisioned user")
 	ErrProvisionedTokenChange = errors.New("cannot change or delete provisioned token")
+	ErrOIDCStateNotFound      = errors.New("oidc login state not found or expired")
+	ErrOIDCIdentityExists     = errors.New("oidc identity already bound to another user")
+	ErrOIDCNotEnabled         = errors.New("oidc login is not enabled")
 )
 
 // queries holds the database-specific SQL queries
@@ -439,6 +478,15 @@ type queries struct {
 	deleteMagicLinkResetPassword string // Delete the active password_reset row for user_id
 	selectPendingEmails          string // Pending (unverified) email addresses for a user
 	deleteExpiredMagicLinks      string
+
+	// OIDC queries (third-party login via OpenID Connect)
+	insertOIDCIdentity           string // Bind an (issuer, subject) to a local user
+	selectOIDCIdentity           string // Look up the binding for an (issuer, subject)
+	updateOIDCIdentityLastLogin  string // Stamp the last successful login on a binding
+	insertOIDCLoginState         string // Persist a short-lived authorization-code state entry
+	selectOIDCLoginState         string // Look up (and validate the expiry of) a state entry
+	deleteOIDCLoginState         string // Single-use consume of a state entry
+	deleteExpiredOIDCLoginStates string // Housekeeping sweep of expired state entries
 
 	// Billing queries
 	updateBilling string

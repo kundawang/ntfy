@@ -103,6 +103,25 @@ const (
 			FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
 		);
 		CREATE INDEX idx_magic_link_user_kind ON user_magic_link (user_id, kind);
+		CREATE TABLE IF NOT EXISTS user_oidc_identity (
+			user_id TEXT NOT NULL,
+			issuer TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			email TEXT NOT NULL DEFAULT '',
+			created INT NOT NULL,
+			last_login INT NOT NULL DEFAULT (0),
+			PRIMARY KEY (issuer, subject),
+			FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
+		);
+		CREATE UNIQUE INDEX idx_user_oidc_identity_user ON user_oidc_identity (user_id, issuer);
+		CREATE TABLE IF NOT EXISTS oidc_login_state (
+			state TEXT NOT NULL PRIMARY KEY,
+			nonce TEXT NOT NULL,
+			code_verifier_hash TEXT NOT NULL DEFAULT '',
+			redirect_url TEXT NOT NULL DEFAULT '',
+			expires INT NOT NULL,
+			created INT NOT NULL
+		);
 		INSERT INTO user (id, user, pass, role, sync_topic, provisioned, created)
 		VALUES ('` + everyoneID + `', '*', '', 'anonymous', '', false, UNIXEPOCH())
 		ON CONFLICT (id) DO NOTHING;
@@ -403,6 +422,31 @@ const (
 
 	// 10 -> 11: The topic table
 	sqliteMigrate10To11UpdateQueries = sqliteCreateTopicTableQuery
+
+	// 11 -> 12: OIDC login. user_oidc_identity binds an (issuer, subject) pair to exactly one
+	// local account; oidc_login_state holds the short-lived, single-use authorization-code flow
+	// state (CSRF state + nonce). Both tables are additive and empty on upgrade.
+	sqliteMigrate11To12UpdateQueries = `
+		CREATE TABLE IF NOT EXISTS user_oidc_identity (
+			user_id TEXT NOT NULL,
+			issuer TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			email TEXT NOT NULL DEFAULT '',
+			created INT NOT NULL,
+			last_login INT NOT NULL DEFAULT (0),
+			PRIMARY KEY (issuer, subject),
+			FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_user_oidc_identity_user ON user_oidc_identity (user_id, issuer);
+		CREATE TABLE IF NOT EXISTS oidc_login_state (
+			state TEXT NOT NULL PRIMARY KEY,
+			nonce TEXT NOT NULL,
+			code_verifier_hash TEXT NOT NULL DEFAULT '',
+			redirect_url TEXT NOT NULL DEFAULT '',
+			expires INT NOT NULL,
+			created INT NOT NULL
+		);
+	`
 )
 
 var (
@@ -421,6 +465,7 @@ var (
 		{From: 8, To: 9}:   schema.Query(sqliteMigrate8To9UpdateQueries),
 		{From: 9, To: 10}:  schema.Query(sqliteMigrate9To10UpdateQueries),
 		{From: 10, To: 11}: schema.Query(sqliteMigrate10To11UpdateQueries),
+		{From: 11, To: 12}: schema.Query(sqliteMigrate11To12UpdateQueries),
 	}
 )
 

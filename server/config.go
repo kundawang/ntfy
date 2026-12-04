@@ -13,6 +13,7 @@ import (
 
 	"heckel.io/ntfy/v2/ban"
 	"heckel.io/ntfy/v2/cluster"
+	"heckel.io/ntfy/v2/server/oidc"
 	"heckel.io/ntfy/v2/user"
 )
 
@@ -163,6 +164,15 @@ type Config struct {
 	AuthStatsQueueWriterInterval         time.Duration
 	AuthAccessCacheEnabled               bool          // Enables the in-memory ACL cache (high volume servers only)
 	AuthAccessCacheReloadInterval        time.Duration // Reload interval for access cache, relevant for ACL writes from CLI
+	OIDCEnabled                          bool          // Enable OpenID Connect authorization-code login
+	OIDCIssuer                           string        // OIDC issuer URL (discovery is performed at <issuer>/.well-known/openid-configuration)
+	OIDCClientID                         string        // OAuth2 client ID
+	OIDCClientSecret                     string        // OAuth2 client secret
+	OIDCRedirectURL                      string        // Absolute callback URL sent to the provider, e.g. https://ntfy.example.com/v1/account/oidc/callback
+	OIDCScopes                           []string      // Extra scopes in addition to openid/profile/email
+	OIDCStateExpiry                      time.Duration // Lifetime of an authorization-code login state entry
+	OIDCHTTPTimeout                      time.Duration // Timeout for discovery, JWKS and token-exchange HTTP calls
+	oidcClientOverride                   oidc.Client   // Test-only: skip discovery and use this client directly (unexported, production code never sets it)
 	AttachmentCacheDir                   string
 	AttachmentTotalSizeLimit             int64
 	AttachmentFileSizeLimit              int64
@@ -301,6 +311,14 @@ func NewConfig() *Config {
 		AuthStatsQueueWriterInterval:         user.DefaultUserStatsQueueWriterInterval,
 		AuthAccessCacheEnabled:               user.DefaultAccessCacheEnabled,
 		AuthAccessCacheReloadInterval:        user.DefaultAccessCacheReloadInterval,
+		OIDCEnabled:                          false,
+		OIDCIssuer:                           "",
+		OIDCClientID:                         "",
+		OIDCClientSecret:                     "",
+		OIDCRedirectURL:                      "",
+		OIDCScopes:                           nil,
+		OIDCStateExpiry:                      user.DefaultOIDCLoginStateExpiry,
+		OIDCHTTPTimeout:                      15 * time.Second,
 		AttachmentCacheDir:                   "",
 		AttachmentTotalSizeLimit:             DefaultAttachmentTotalSizeLimit,
 		AttachmentFileSizeLimit:              DefaultAttachmentFileSizeLimit,

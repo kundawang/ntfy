@@ -208,6 +208,45 @@
 # auth-tokens:
 # auth-access-cache: false
 
+# OpenID Connect (OIDC) authorization-code login. When enabled, users can log in with an
+# external identity provider (e.g. Keycloak, Authentik, Entra ID) in addition to local
+# username/password login. Both mechanisms coexist; existing local accounts and topic ACLs
+# are unchanged.
+#
+# How it works:
+#   - The browser is redirected to the provider, which returns an authorization code.
+#   - The server exchanges the code and verifies the ID token's issuer, audience, signature,
+#     expiry and the per-login nonce.
+#   - The verified (issuer, subject) pair is bound to exactly one local account. The email
+#     claim is never used for lookup, so two identities sharing an email but having different
+#     subjects always stay separate and can never access each other's account.
+#   - On a first login, a local account is created, but only if "enable-signup" is true.
+#   - After login the server mints a regular ntfy access token; logout/expiry behave exactly
+#     like password login.
+#
+# Requirements:
+#   - An auth database ("auth-file" or "database-url") must be configured.
+#   - "base-url" should be set so the configured redirect URL matches how browsers reach ntfy.
+#   - The provider must offer OIDC discovery at <issuer>/.well-known/openid-configuration.
+#
+# - auth-oidc enables the feature.
+# - auth-oidc-issuer is the issuer URL, without a trailing slash.
+# - auth-oidc-client-id / auth-oidc-client-secret are the OAuth2 client credentials.
+# - auth-oidc-redirect-url is the absolute callback URL registered with the provider; it must
+#   point to <base-url>/v1/account/oidc/callback.
+# - auth-oidc-scopes optionally adds scopes beyond openid, profile and email.
+# - auth-oidc-state-expiry bounds how long a login round-trip may take (default 10m).
+# - auth-oidc-http-timeout bounds discovery, JWKS and token-exchange calls (default 15s).
+#
+# auth-oidc: false
+# auth-oidc-issuer: "https://login.example.com/realms/company"
+# auth-oidc-client-id: "ntfy"
+# auth-oidc-client-secret: "change-me"
+# auth-oidc-redirect-url: "https://ntfy.example.com/v1/account/oidc/callback"
+# auth-oidc-scopes:
+# auth-oidc-state-expiry: "10m"
+# auth-oidc-http-timeout: "15s"
+
 # If set, the X-Forwarded-For header (or whatever is configured in proxy-forwarded-header) is used to determine
 # the visitor IP address instead of the remote address of the connection.
 #

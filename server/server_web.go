@@ -93,6 +93,8 @@ func newConfigResponse(conf *Config) *apiConfigResponse {
 		EnableResetPassword: conf.SMTPSenderFrom != "" && conf.BaseURL != "", // Reset links need SMTP + an absolute base-url
 		EnableReservations:  conf.EnableReservations,
 		EnableWebPush:       conf.WebPushPublicKey != "",
+		EnableOIDC:          conf.OIDCEnabled,
+		OIDCIssuer:          conf.OIDCIssuer,
 		BillingContact:      conf.BillingContact,
 		WebPushPublicKey:    conf.WebPushPublicKey,
 		DisallowedTopics:    conf.DisallowedTopics,

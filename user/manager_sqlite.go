@@ -245,6 +245,15 @@ const (
 	sqliteSelectPendingEmailsQuery     = `SELECT email FROM user_magic_link WHERE kind = ? AND user_id = ? ORDER BY email`
 	sqliteDeleteExpiredMagicLinksQuery = `DELETE FROM user_magic_link WHERE expires < ?`
 
+	// OIDC queries
+	sqliteInsertOIDCIdentityQuery           = `INSERT INTO user_oidc_identity (user_id, issuer, subject, email, created, last_login) VALUES (?, ?, ?, ?, ?, 0)`
+	sqliteSelectOIDCIdentityQuery           = `SELECT user_id, issuer, subject, email, created, last_login FROM user_oidc_identity WHERE issuer = ? AND subject = ?`
+	sqliteUpdateOIDCIdentityLastLoginQuery  = `UPDATE user_oidc_identity SET last_login = ?, email = ? WHERE issuer = ? AND subject = ?`
+	sqliteInsertOIDCLoginStateQuery         = `INSERT INTO oidc_login_state (state, nonce, code_verifier_hash, redirect_url, expires, created) VALUES (?, ?, ?, ?, ?, ?)`
+	sqliteSelectOIDCLoginStateQuery         = `SELECT state, nonce, code_verifier_hash, redirect_url, expires, created FROM oidc_login_state WHERE state = ? AND expires >= ?`
+	sqliteDeleteOIDCLoginStateQuery         = `DELETE FROM oidc_login_state WHERE state = ?`
+	sqliteDeleteExpiredOIDCLoginStatesQuery = `DELETE FROM oidc_login_state WHERE expires < ?`
+
 	// Billing queries
 	sqliteUpdateBillingQuery = `
 		UPDATE user
@@ -326,6 +335,13 @@ var sqliteQueries = queries{
 	deleteMagicLinkResetPassword:   sqliteDeleteResetScopeQuery,
 	selectPendingEmails:            sqliteSelectPendingEmailsQuery,
 	deleteExpiredMagicLinks:        sqliteDeleteExpiredMagicLinksQuery,
+	insertOIDCIdentity:             sqliteInsertOIDCIdentityQuery,
+	selectOIDCIdentity:             sqliteSelectOIDCIdentityQuery,
+	updateOIDCIdentityLastLogin:    sqliteUpdateOIDCIdentityLastLoginQuery,
+	insertOIDCLoginState:           sqliteInsertOIDCLoginStateQuery,
+	selectOIDCLoginState:           sqliteSelectOIDCLoginStateQuery,
+	deleteOIDCLoginState:           sqliteDeleteOIDCLoginStateQuery,
+	deleteExpiredOIDCLoginStates:   sqliteDeleteExpiredOIDCLoginStatesQuery,
 	updateBilling:                  sqliteUpdateBillingQuery,
 }
 

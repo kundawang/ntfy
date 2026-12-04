@@ -246,6 +246,15 @@ const (
 	postgresSelectPendingEmailsQuery     = `SELECT email FROM user_magic_link WHERE kind = $1 AND user_id = $2 ORDER BY email`
 	postgresDeleteExpiredMagicLinksQuery = `DELETE FROM user_magic_link WHERE expires < $1`
 
+	// OIDC queries
+	postgresInsertOIDCIdentityQuery           = `INSERT INTO user_oidc_identity (user_id, issuer, subject, email, created, last_login) VALUES ($1, $2, $3, $4, $5, 0)`
+	postgresSelectOIDCIdentityQuery           = `SELECT user_id, issuer, subject, email, created, last_login FROM user_oidc_identity WHERE issuer = $1 AND subject = $2`
+	postgresUpdateOIDCIdentityLastLoginQuery  = `UPDATE user_oidc_identity SET last_login = $1, email = $2 WHERE issuer = $3 AND subject = $4`
+	postgresInsertOIDCLoginStateQuery         = `INSERT INTO oidc_login_state (state, nonce, code_verifier_hash, redirect_url, expires, created) VALUES ($1, $2, $3, $4, $5, $6)`
+	postgresSelectOIDCLoginStateQuery         = `SELECT state, nonce, code_verifier_hash, redirect_url, expires, created FROM oidc_login_state WHERE state = $1 AND expires >= $2`
+	postgresDeleteOIDCLoginStateQuery         = `DELETE FROM oidc_login_state WHERE state = $1`
+	postgresDeleteExpiredOIDCLoginStatesQuery = `DELETE FROM oidc_login_state WHERE expires < $2`
+
 	// Billing queries
 	postgresUpdateBillingQuery = `
 		UPDATE "user"
@@ -328,6 +337,13 @@ var postgresQueries = queries{
 	deleteMagicLinkResetPassword:   postgresDeleteResetScopeQuery,
 	selectPendingEmails:            postgresSelectPendingEmailsQuery,
 	deleteExpiredMagicLinks:        postgresDeleteExpiredMagicLinksQuery,
+	insertOIDCIdentity:             postgresInsertOIDCIdentityQuery,
+	selectOIDCIdentity:             postgresSelectOIDCIdentityQuery,
+	updateOIDCIdentityLastLogin:    postgresUpdateOIDCIdentityLastLoginQuery,
+	insertOIDCLoginState:           postgresInsertOIDCLoginStateQuery,
+	selectOIDCLoginState:           postgresSelectOIDCLoginStateQuery,
+	deleteOIDCLoginState:           postgresDeleteOIDCLoginStateQuery,
+	deleteExpiredOIDCLoginStates:   postgresDeleteExpiredOIDCLoginStatesQuery,
 	updateBilling:                  postgresUpdateBillingQuery,
 }
 

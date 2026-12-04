@@ -304,6 +304,20 @@ type apiAccountLoginResponse struct {
 	Username string `json:"username"`
 }
 
+// apiAccountOIDCStartRequest is the (optional) body of POST /v1/account/oidc/start. A relative,
+// same-origin redirect_url may be requested; anything absolute or protocol-relative is rejected.
+type apiAccountOIDCStartRequest struct {
+	RedirectURL string `json:"redirect_url"`
+}
+
+// apiAccountOIDCStartResponse tells the web app where to send the browser to begin the
+// authorization-code flow, and echoes the state token for diagnostics.
+type apiAccountOIDCStartResponse struct {
+	AuthURL     string `json:"auth_url"`
+	State       string `json:"state"`
+	RedirectURL string `json:"redirect_url"`
+}
+
 type apiAccountPhoneNumberVerifyRequest struct {
 	Number  string `json:"number"`
 	Channel string `json:"channel"`
@@ -431,6 +445,8 @@ type apiConfigResponse struct {
 	EnableResetPassword bool     `json:"enable_reset_password"`
 	EnableReservations  bool     `json:"enable_reservations"`
 	EnableWebPush       bool     `json:"enable_web_push"`
+	EnableOIDC          bool     `json:"enable_oidc"`
+	OIDCIssuer          string   `json:"oidc_issuer,omitempty"`
 	BillingContact      string   `json:"billing_contact"`
 	WebPushPublicKey    string   `json:"web_push_public_key"`
 	DisallowedTopics    []string `json:"disallowed_topics"`

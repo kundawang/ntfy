@@ -43,6 +43,7 @@ const (
 	DefaultAccessCacheEnabled           = false
 	DefaultAccessCacheReloadInterval    = 67 * time.Second
 	DefaultExpiredMagicLinkReapInterval = time.Hour // How often expired email-verify/password-reset links are swept
+	DefaultExpiredOIDCStateReapInterval = time.Hour // How often expired OIDC authorization-code state rows are swept
 )
 
 var (
@@ -77,6 +78,9 @@ func newManager(d *db.DB, queries queries, config *Config) (*Manager, error) {
 	if config.ExpiredMagicLinkReapInterval <= 0 {
 		config.ExpiredMagicLinkReapInterval = DefaultExpiredMagicLinkReapInterval
 	}
+	if config.ExpiredOIDCStateReapInterval <= 0 {
+		config.ExpiredOIDCStateReapInterval = DefaultExpiredOIDCStateReapInterval
+	}
 	manager := &Manager{
 		config:     config,
 		db:         d,
@@ -95,6 +99,7 @@ func newManager(d *db.DB, queries queries, config *Config) (*Manager, error) {
 	}
 	go manager.asyncQueueWriteLoop(manager.config.QueueWriterInterval)
 	go manager.asyncExpiredMagicLinkReapLoop(manager.config.ExpiredMagicLinkReapInterval)
+	go manager.asyncExpiredOIDCStateReapLoop(manager.config.ExpiredOIDCStateReapInterval)
 	return manager, nil
 }
 
